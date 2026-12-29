@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.png binary
+# 받아 둔 응답은 줄바꿈까지 그대로 둔다.
+test/fixtures/** -text

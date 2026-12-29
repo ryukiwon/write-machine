@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<dbs>
+  <db>
+    <mt20id>PF309127</mt20id>
+    <prfnm>IVE WORLD TOUR: SHOW WHAT I AM (앵콜)</prfnm>
+    <prfpdfrom>2027.01.29</prfpdfrom>
+    <prfpdto>2027.01.31</prfpdto>
+    <fcltynm>올림픽공원 (KSPO DOME (체조경기장))</fcltynm>
+    <prfcast>이현서, 김가을, 안유진, 나오이 레이, 장원영, 김지원</prfcast>
+    <prfruntime>2시간 30분</prfruntime>
+    <pcseguidance>VIP석 198,000원, 일반석 154,000원</pcseguidance>
+    <area>서울특별시</area>
+    <genrenm>대중음악</genrenm>
+    <openrun>N</openrun>
+    <visit>N</visit>
+    <prfstate>공연예정</prfstate>
+    <styurls>
+      <styurl>http://www.kopis.or.kr/upload/pfmIntroImage/sample.jpg</styurl>
+    </styurls>
+    <mt10id>FC001431</mt10id>
+    <dtguidance>금요일(19:30), 토요일(18:00), 일요일(16:00)</dtguidance>
+    <relates>
+      <relate>
+        <relatenm>멜론티켓</relatenm>
+        <relateurl>https://ticket.melon.com/performance/index.htm?prodId=214368</relateurl>
+      </relate>
+    </relates>
+  </db>
+</dbs>

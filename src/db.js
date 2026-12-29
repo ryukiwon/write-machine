@@ -1,0 +1,139 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { stamp } from './time.js';
+
+/** 데이터와 키가 저장소나 OneDrive에 올라가지 않도록 프로젝트 폴더가 아니라 사용자 폴더에 둔다. */
+export const DATA_DIR = process.env.WRITE_MACHINE_DATA || join(homedir(), '.write_machine');
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS artists (
+  name TEXT PRIMARY KEY, category TEXT NOT NULL, aliases TEXT NOT NULL DEFAULT '[]'
+);
+
+-- KOPIS의 최신 목록을 그대로 비춘다. 목록에서 사라진 공연은 여기서도 지운다.
+CREATE TABLE IF NOT EXISTS shows (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL,
+  start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+  venue TEXT NOT NULL DEFAULT '', area TEXT NOT NULL DEFAULT '',
+  times TEXT NOT NULL DEFAULT '', booking TEXT NOT NULL DEFAULT '[]',
+  artist TEXT, category TEXT,
+  sample INTEGER NOT NULL DEFAULT 0,
+  listed_at TEXT NOT NULL, checked_at TEXT,
+  visit INTEGER NOT NULL DEFAULT 0, festival INTEGER NOT NULL DEFAULT 0,
+  field TEXT NOT NULL DEFAULT 'music',
+  rank INTEGER, ranked INTEGER NOT NULL DEFAULT 0, -- 지금 순위, 순위에 한 번이라도 들었는지
+  registered TEXT -- KOPIS에 처음 오른 때
+);
+
+CREATE TABLE IF NOT EXISTS openings (
+  id TEXT PRIMARY KEY, site TEXT NOT NULL, title TEXT NOT NULL,
+  open_at TEXT NOT NULL, presale_name TEXT, presale_at TEXT,
+  show_when TEXT, venue TEXT, url TEXT,
+  artist TEXT, category TEXT,
+  manual INTEGER NOT NULL DEFAULT 0, listed_at TEXT NOT NULL,
+  field TEXT NOT NULL DEFAULT 'music'
+);
+
+-- 글을 올리는 계정(accounts.js). 지운 계정도 기록에 이름이 남도록 표시만 한다.
+CREATE TABLE IF NOT EXISTS accounts (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, categories TEXT NOT NULL, times TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'test', resting INTEGER NOT NULL DEFAULT 0,
+  via TEXT NOT NULL DEFAULT 'api', x TEXT, started_at TEXT,
+  created_at TEXT NOT NULL, removed INTEGER NOT NULL DEFAULT 0
+);
+
+-- 업로드 예정에서 사람이 미리 정한 글과, 올리지 않기로 한 글(pins.js)
+CREATE TABLE IF NOT EXISTS pins (
+  account INTEGER NOT NULL, slot TEXT NOT NULL, kind TEXT NOT NULL,
+  items TEXT NOT NULL DEFAULT '[]', headline TEXT NOT NULL DEFAULT '',
+  text TEXT, facts TEXT, created_at TEXT NOT NULL,
+  PRIMARY KEY (account, slot)
+);
+CREATE TABLE IF NOT EXISTS hidden (
+  id INTEGER PRIMARY KEY, account INTEGER NOT NULL, headline TEXT NOT NULL,
+  items TEXT NOT NULL, created_at TEXT NOT NULL
+);
+
+-- account가 비어 있으면 모든 계정이 함께 쓰는 링크다.
+CREATE TABLE IF NOT EXISTS links (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE,
+  platform TEXT NOT NULL, artist TEXT, account INTEGER, source TEXT NOT NULL DEFAULT 'manual',
+  created_at TEXT NOT NULL, last_used_at TEXT, use_count INTEGER NOT NULL DEFAULT 0
+);
+
+-- 한 계정의 게시 시각(slot) 하나에 글은 하나만. 같은 시각에 두 번 실행돼도 글이 겹치지 않는다.
+CREATE TABLE IF NOT EXISTS posts (
+  id INTEGER PRIMARY KEY, account INTEGER NOT NULL, slot TEXT NOT NULL, mode TEXT NOT NULL,
+  status TEXT NOT NULL, kind TEXT, topic TEXT, headline TEXT, reason TEXT,
+  category TEXT, artist TEXT, items TEXT NOT NULL DEFAULT '[]',
+  main_text TEXT, reply_text TEXT, link_ids TEXT NOT NULL DEFAULT '[]',
+  main_id TEXT, reply_id TEXT, send_key TEXT, error TEXT,
+  steps TEXT NOT NULL DEFAULT '[]', cost REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, posted_at TEXT,
+  UNIQUE (account, slot)
+);
+`;
+
+/** 모든 계정이 함께 쓰는 설정. 장르, 시각, 게시 방식, X 연결은 계정마다 따로다. */
+const DEFAULTS = {
+  extra: false, // 정해진 시각 말고도 새 소식이 있으면 더 올릴지
+  makeUp: true, // PC나 인터넷 문제로 못 올린 글을 나중에 이어서 올릴지
+  dailyMax: 5, // 한 계정이 하루에 올리는 글. 정해진 시각의 글까지 더한 수
+  sitesOff: [], // 티켓 오픈 공지를 받지 않기로 한 곳(sources/sites.js의 이름)
+  collect: {},
+  ranks: {}, // 분야별 지난주 예매 순위
+  coupangCalls: [],
+  coupangLinkCalls: [],
+};
+
+// 처음 만드는 계정. 소식이 많은 두 계정은 하루에 두 번 올려야 공연 전날까지 다 알린다.
+const FIRST_ACCOUNTS = [
+  ['아이돌', ['idol'], ['12:00']],
+  ['J-POP·해외 내한', ['jpop', 'world'], ['12:00']],
+  ['트로트', ['trot'], ['12:00']],
+  ['서브컬처·페스티벌', ['festival', 'subculture'], ['12:00']],
+  ['인디·밴드·힙합', ['hiphop', 'band'], ['12:00']],
+  ['뮤지컬·연극', ['musical', 'play'], ['12:00']],
+  ['발라드·추억의 가요', ['ballad', 'retro'], ['12:00', '18:00']],
+  ['클래식·재즈', ['jazz', 'classic'], ['12:00', '18:00']],
+];
+
+export function openDb(dir = DATA_DIR) {
+  mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(join(dir, 'data.db'));
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
+  db.exec(SCHEMA);
+  transaction(db, () => {
+    if (db.prepare('SELECT 1 FROM accounts').get()) return;
+    const now = new Date();
+    const add = db.prepare('INSERT INTO accounts (name, categories, times, started_at, created_at) VALUES (?, ?, ?, ?, ?)');
+    for (const [name, categories, times] of FIRST_ACCOUNTS) add.run(name, JSON.stringify(categories), JSON.stringify(times), stamp(now), now.toISOString());
+  });
+  return db;
+}
+
+export function getSettings(db) {
+  const saved = db.prepare('SELECT key, value FROM settings').all();
+  return { ...DEFAULTS, ...Object.fromEntries(saved.map((row) => [row.key, JSON.parse(row.value)])) };
+}
+
+export function saveSettings(db, patch) {
+  const put = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  for (const [key, value] of Object.entries(patch)) put.run(key, JSON.stringify(value));
+}
+
+export function transaction(db, work) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}

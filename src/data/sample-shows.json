@@ -1,0 +1,630 @@
+{
+ "source": "(재)예술경영지원센터 공연예술통합전산망(www.kopis.or.kr)",
+ "checkedAt": "2026-12-28",
+ "shows": [
+  {
+   "id": "PF309431",
+   "title": "KickFlip the 1st Tour: KICK OFF THE WALL [서울]",
+   "start": "2027-01-29",
+   "end": "2027-01-31",
+   "venue": "KBS스포츠월드(아레나) KBS아레나",
+   "area": "서울특별시",
+   "times": "금요일(19:00), 토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "NHN티켓링크",
+     "url": "http://www.ticketlink.co.kr/product/67641"
+    }
+   ]
+  },
+  {
+   "id": "PF309425",
+   "title": "TAEYONG CONCERT, TY TRACK II – PA: JANG",
+   "start": "2027-02-20",
+   "end": "2027-02-21",
+   "venue": "올림픽공원 티켓링크 라이브 아레나 (핸드볼경기장)",
+   "area": "서울특별시",
+   "times": "토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "NHN티켓링크",
+     "url": "http://www.ticketlink.co.kr/product/67639"
+    }
+   ]
+  },
+  {
+   "id": "PF309236",
+   "title": "JEONGHAN X JOSHUA JOURNEY INTO: DREAMING [부산]",
+   "start": "2027-01-30",
+   "end": "2027-01-31",
+   "venue": "벡스코 (BEXCO) 제1전시장",
+   "area": "부산광역시",
+   "times": "토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26017337"
+    }
+   ]
+  },
+  {
+   "id": "PF309189",
+   "title": "KIM JAE JOONG J-Party Asia Tour Concert, RE: AL in Seoul",
+   "start": "2027-01-23",
+   "end": "2027-01-24",
+   "venue": "KBS스포츠월드(아레나) KBS아레나",
+   "area": "서울특별시",
+   "times": "토요일(18:00), 일요일(16:00)",
+   "booking": [
+    {
+     "name": "NHN티켓링크",
+     "url": "http://www.ticketlink.co.kr/product/67584"
+    }
+   ]
+  },
+  {
+   "id": "PF309127",
+   "title": "IVE WORLD TOUR: SHOW WHAT I AM (앵콜)",
+   "start": "2027-01-29",
+   "end": "2027-01-31",
+   "venue": "올림픽공원 KSPO DOME(체조경기장)",
+   "area": "서울특별시",
+   "times": "금요일(19:30), 토요일(18:00), 일요일(16:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214368"
+    }
+   ]
+  },
+  {
+   "id": "PF309114",
+   "title": "LEE CHAEYEON 1ST CONCERT: LEVITATE",
+   "start": "2027-01-16",
+   "end": "2027-01-17",
+   "venue": "예스24 라이브홀 (구. 악스코리아)",
+   "area": "서울특별시",
+   "times": "토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "예스24",
+     "url": "https://ticket.yes24.com/Perf/61587"
+    }
+   ]
+  },
+  {
+   "id": "PF308986",
+   "title": "이창섭 단독 콘서트: Onknown [서울]",
+   "start": "2027-01-30",
+   "end": "2027-01-31",
+   "venue": "장충체육관",
+   "area": "서울특별시",
+   "times": "토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26017268"
+    }
+   ]
+  },
+  {
+   "id": "PF308713",
+   "title": "서은광 콘서트: LIGHTS ON [서울]",
+   "start": "2027-01-02",
+   "end": "2027-01-03",
+   "venue": "올림픽공원 올림픽홀",
+   "area": "서울특별시",
+   "times": "토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26017443"
+    }
+   ]
+  },
+  {
+   "id": "PF308489",
+   "title": "Stray Kids World Tour: RUN IT SEOUL SPECIAL",
+   "start": "2027-01-01",
+   "end": "2027-01-02",
+   "venue": "고척스카이돔",
+   "area": "서울특별시",
+   "times": "공휴일(18:00), 토요일(17:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26016788"
+    }
+   ]
+  },
+  {
+   "id": "PF308455",
+   "title": "KAI B-day PARTY: 곰일파티 2",
+   "start": "2027-01-12",
+   "end": "2027-01-12",
+   "venue": "예스24 라이브홀 (구. 악스코리아)",
+   "area": "서울특별시",
+   "times": "화요일(20:00)",
+   "booking": [
+    {
+     "name": "예스24",
+     "url": "https://ticket.yes24.com/Perf/61379"
+    }
+   ]
+  },
+  {
+   "id": "PF308124",
+   "title": "iKON FAN CONCERT: FOUREVER HOMECOMING [서울]",
+   "start": "2027-01-09",
+   "end": "2027-01-10",
+   "venue": "세종대학교 대양홀",
+   "area": "서울특별시",
+   "times": "토요일(17:00), 일요일(16:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26017099"
+    }
+   ]
+  },
+  {
+   "id": "PF308031",
+   "title": "ATEEZ WORLD TOUR: ZERO TO ALL [인천]",
+   "start": "2027-01-22",
+   "end": "2027-01-24",
+   "venue": "네이버 아레나 앳 인스파이어(구. 인스파이어 엔터테인먼트 리조트) 아레나",
+   "area": "인천광역시",
+   "times": "금요일(19:00), 토요일(17:00), 일요일(16:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26015983"
+    }
+   ]
+  },
+  {
+   "id": "PF308030",
+   "title": "TAEYEON CONCERT: F.L.Y. [서울]",
+   "start": "2027-01-15",
+   "end": "2027-01-17",
+   "venue": "올림픽공원 KSPO DOME(체조경기장)",
+   "area": "서울특별시",
+   "times": "금요일(19:00), 토요일 ~ 일요일(17:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214353"
+    }
+   ]
+  },
+  {
+   "id": "PF308017",
+   "title": "이준호 팬콘서트: Twilight",
+   "start": "2027-01-15",
+   "end": "2027-01-17",
+   "venue": "올림픽공원 티켓링크 라이브 아레나 (핸드볼경기장)",
+   "area": "서울특별시",
+   "times": "금요일(19:30), 토요일(18:00), 일요일(16:00)",
+   "booking": [
+    {
+     "name": "NHN티켓링크",
+     "url": "http://www.ticketlink.co.kr/product/67259"
+    }
+   ]
+  },
+  {
+   "id": "PF308013",
+   "title": "PLAVE World Tour: KEEP IT MANIC [서울 (앵콜) ]",
+   "start": "2027-01-22",
+   "end": "2027-01-24",
+   "venue": "고척스카이돔",
+   "area": "서울특별시",
+   "times": "금요일(19:00), 토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26016784"
+    }
+   ]
+  },
+  {
+   "id": "PF307931",
+   "title": "SUPER JUNIOR-D&E LIVE TOUR D&ESTIVAL: The 15/15 [인천]",
+   "start": "2027-01-09",
+   "end": "2027-01-10",
+   "venue": "네이버 아레나 앳 인스파이어(구. 인스파이어 엔터테인먼트 리조트) 아레나",
+   "area": "인천광역시",
+   "times": "토요일(18:00), 일요일(16:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26016656"
+    },
+    {
+     "name": "예스24",
+     "url": "https://ticket.yes24.com/Perf/61288"
+    }
+   ]
+  },
+  {
+   "id": "PF307860",
+   "title": "CITY OF ONF : DAY and NIGHT",
+   "start": "2027-01-09",
+   "end": "2027-01-10",
+   "venue": "KBS스포츠월드(아레나) KBS아레나",
+   "area": "서울특별시",
+   "times": "토요일(18:00), 일요일(16:00)",
+   "booking": [
+    {
+     "name": "NHN티켓링크",
+     "url": "http://www.ticketlink.co.kr/product/67222"
+    }
+   ]
+  },
+  {
+   "id": "PF307793",
+   "title": "JX TOUR CONCERT: CORE [부산 (앵콜) ]",
+   "start": "2027-01-01",
+   "end": "2027-01-03",
+   "venue": "벡스코 (BEXCO) 제1전시장",
+   "area": "부산광역시",
+   "times": "금요일(18:00), 토요일 ~ 일요일(17:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26016892"
+    }
+   ]
+  },
+  {
+   "id": "PF307656",
+   "title": "EXO-KASE Fancon Tour: SILENT CITY [서울]",
+   "start": "2027-01-08",
+   "end": "2027-01-10",
+   "venue": "고려대학교 화정체육관 주경기장",
+   "area": "서울특별시",
+   "times": "금요일(19:00), 토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214310"
+    }
+   ]
+  },
+  {
+   "id": "PF307629",
+   "title": "마마무 WORLD TOUR: 4WARD FINALE in SEOUL",
+   "start": "2027-01-02",
+   "end": "2027-01-03",
+   "venue": "올림픽공원 티켓링크 라이브 아레나 (핸드볼경기장)",
+   "area": "서울특별시",
+   "times": "토요일(17:00), 일요일(16:00)",
+   "booking": [
+    {
+     "name": "NHN티켓링크",
+     "url": "http://www.ticketlink.co.kr/product/67399"
+    },
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214439"
+    }
+   ]
+  },
+  {
+   "id": "PF307283",
+   "title": "CNBLUE LIVE, 에바뛰콘: KEEP DREAMIN, KEEP RUNNIN'",
+   "start": "2027-02-20",
+   "end": "2027-02-21",
+   "venue": "올림픽공원 KSPO DOME(체조경기장)",
+   "area": "서울특별시",
+   "times": "토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "NHN티켓링크",
+     "url": "http://www.ticketlink.co.kr/product/66731"
+    }
+   ]
+  },
+  {
+   "id": "PF306754",
+   "title": "SUPER JUNIOR-83z FANCON TOUR: 1983 [부산]",
+   "start": "2027-01-23",
+   "end": "2027-01-24",
+   "venue": "KBS홀 [부산]",
+   "area": "부산광역시",
+   "times": "토요일(19:00), 일요일(16:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214290"
+    }
+   ]
+  },
+  {
+   "id": "PF306047",
+   "title": "캣츠아이 첫 단독 내한공연 [서울]",
+   "start": "2027-02-04",
+   "end": "2027-02-04",
+   "venue": "올림픽공원 KSPO DOME(체조경기장)",
+   "area": "서울특별시",
+   "times": "목요일(20:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26015604"
+    }
+   ]
+  },
+  {
+   "id": "PF305189",
+   "title": "NCT WISH 2nd CONCERT TOUR INTO THE WISH: Face Our WISH [서울]",
+   "start": "2027-01-15",
+   "end": "2027-01-16",
+   "venue": "고척스카이돔",
+   "area": "서울특별시",
+   "times": "금요일(18:00), 토요일(17:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214071"
+    }
+   ]
+  },
+  {
+   "id": "PF309490",
+   "title": "LEE YOUNGJI WORLD TOUR: 2.0 [서울 (앵콜) ]",
+   "start": "2027-02-13",
+   "end": "2027-02-14",
+   "venue": "올림픽공원 올림픽홀",
+   "area": "서울특별시",
+   "times": "토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26017887"
+    }
+   ]
+  },
+  {
+   "id": "PF307803",
+   "title": "MC몽 콘서트: 악마의 재능",
+   "start": "2027-01-23",
+   "end": "2027-01-24",
+   "venue": "연세대학교 대강당",
+   "area": "서울특별시",
+   "times": "토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "NHN티켓링크",
+     "url": "http://www.ticketlink.co.kr/product/67268"
+    },
+    {
+     "name": "네이버N예약",
+     "url": "https://booking.naver.com/booking/12/bizes/1794655"
+    }
+   ]
+  },
+  {
+   "id": "PF304681",
+   "title": "사이먼 도미닉 1ST 콘서트 SIMON DOMINIC 1ST CONCERT: SIMON SAYS",
+   "start": "2027-01-09",
+   "end": "2027-01-10",
+   "venue": "예스24 라이브홀 (구. 악스코리아)",
+   "area": "서울특별시",
+   "times": "토요일(18:00), 일요일(17:00)",
+   "booking": [
+    {
+     "name": "KREAM",
+     "url": "https://kream.co.kr/products/1144983"
+    },
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26015319"
+    },
+    {
+     "name": "예스24",
+     "url": "https://ticket.yes24.com/Perf/60833"
+    }
+   ]
+  },
+  {
+   "id": "PF302528",
+   "title": "에픽하이 콘서트",
+   "start": "2027-01-22",
+   "end": "2027-01-24",
+   "venue": "올림픽공원 KSPO DOME(체조경기장)",
+   "area": "서울특별시",
+   "times": "금요일(20:00), 토요일(18:00), 일요일(16:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=213943"
+    }
+   ]
+  },
+  {
+   "id": "PF309463",
+   "title": "Chevon pre. Yoshinani ~ GAIDEN ~ [서울]",
+   "start": "2027-02-20",
+   "end": "2027-02-20",
+   "venue": "예스24 라이브홀 (구. 악스코리아)",
+   "area": "서울특별시",
+   "times": "토요일(18:00)",
+   "booking": [
+    {
+     "name": "예스24",
+     "url": "https://ticket.yes24.com/Perf/61610"
+    }
+   ]
+  },
+  {
+   "id": "PF309135",
+   "title": "Minami (美波) Timesick Traveler [서울]",
+   "start": "2027-03-27",
+   "end": "2027-03-28",
+   "venue": "예스24 라이브홀 (구. 악스코리아)",
+   "area": "서울특별시",
+   "times": "토요일 ~ 일요일(18:00)",
+   "booking": [
+    {
+     "name": "예스24",
+     "url": "https://ticket.yes24.com/Perf/61530"
+    }
+   ]
+  },
+  {
+   "id": "PF308932",
+   "title": "Shinsei Kamattechan (신세이 카맛테쨩) Extra Live: 17세의 처방전 [서울]",
+   "start": "2027-02-21",
+   "end": "2027-02-21",
+   "venue": "예스24 라이브홀 (구. 악스코리아)",
+   "area": "서울특별시",
+   "times": "일요일(19:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214468"
+    },
+    {
+     "name": "예스24",
+     "url": "https://ticket.yes24.com/Perf/61528"
+    }
+   ]
+  },
+  {
+   "id": "PF308876",
+   "title": "THE ORAL CIGARETTES: WHAT'S GOOD? ASIA in Seoul",
+   "start": "2027-04-03",
+   "end": "2027-04-03",
+   "venue": "예스24 라이브홀 (구. 악스코리아)",
+   "area": "서울특별시",
+   "times": "토요일(18:00)",
+   "booking": [
+    {
+     "name": "예스24",
+     "url": "https://ticket.yes24.com/Perf/61287"
+    }
+   ]
+  },
+  {
+   "id": "PF308767",
+   "title": "KESSOKUBAND ASIA TOUR: To Asia.",
+   "start": "2027-05-08",
+   "end": "2027-05-08",
+   "venue": "킨텍스 제1전시장",
+   "area": "경기도",
+   "times": "토요일(19:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214483"
+    }
+   ]
+  },
+  {
+   "id": "PF308641",
+   "title": "IDOLiSH7 VISIBLIVE TOUR: 4WARD JOURNEY [서울]",
+   "start": "2027-02-13",
+   "end": "2027-02-13",
+   "venue": "고려대학교 화정체육관 주경기장",
+   "area": "서울특별시",
+   "times": "토요일(14:00,19:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214447"
+    }
+   ]
+  },
+  {
+   "id": "PF307920",
+   "title": "YOASOBI 11-CITY ASIA-OCEANIA TOUR: 초행성 [고양]",
+   "start": "2027-04-17",
+   "end": "2027-04-17",
+   "venue": "고양종합운동장 주경기장",
+   "area": "경기도",
+   "times": "토요일(19:30)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214279"
+    }
+   ]
+  },
+  {
+   "id": "PF307661",
+   "title": "YOKO TAKAHASHI EVANGELION Live Tour: Nocturne",
+   "start": "2027-02-27",
+   "end": "2027-02-27",
+   "venue": "이화여자대학교 대강당",
+   "area": "서울특별시",
+   "times": "토요일(18:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=214384"
+    }
+   ]
+  },
+  {
+   "id": "PF304185",
+   "title": "요네즈 켄시 내한공연",
+   "start": "2027-01-14",
+   "end": "2027-01-17",
+   "venue": "네이버 아레나 앳 인스파이어(구. 인스파이어 엔터테인먼트 리조트) 아레나",
+   "area": "인천광역시",
+   "times": "목요일(19:30), 토요일 ~ 일요일(19:00)",
+   "booking": [
+    {
+     "name": "놀유니버스",
+     "url": "http://ticket.interpark.com/Ticket/Goods/GoodsInfo.asp?GoodsCode=26015024"
+    }
+   ]
+  },
+  {
+   "id": "PF302829",
+   "title": "NANAOAKARI, ALL EYES in Seoul",
+   "start": "2027-01-30",
+   "end": "2027-01-30",
+   "venue": "예스24 라이브홀 (구. 악스코리아)",
+   "area": "서울특별시",
+   "times": "토요일(18:00)",
+   "booking": [
+    {
+     "name": "예스24",
+     "url": "https://ticket.yes24.com/Perf/60411"
+    }
+   ]
+  },
+  {
+   "id": "PF302796",
+   "title": "Hump Back: HELLO ANEW TOUR SEOUL",
+   "start": "2027-01-23",
+   "end": "2027-01-23",
+   "venue": "예스24 라이브홀 (구. 악스코리아)",
+   "area": "서울특별시",
+   "times": "토요일(18:00)",
+   "booking": [
+    {
+     "name": "예스24",
+     "url": "https://ticket.yes24.com/Perf/60207"
+    }
+   ]
+  },
+  {
+   "id": "PF294073",
+   "title": "후지이 카제 Prema 월드 투어 [서울]",
+   "start": "2027-01-09",
+   "end": "2027-01-09",
+   "venue": "고척스카이돔",
+   "area": "서울특별시",
+   "times": "토요일(18:00)",
+   "booking": [
+    {
+     "name": "멜론티켓",
+     "url": "https://ticket.melon.com/performance/index.htm?prodId=213396"
+    }
+   ]
+  }
+ ]
+}

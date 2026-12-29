@@ -1,0 +1,14 @@
+{
+  "name": "write-machine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "공연 일정과 티켓 오픈 소식을 모아 장르별 X 계정에 정해진 시각마다 올리는 자동 게시 백엔드",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.js --open",
+    "test": "node --test \"{test,local}/*.test.js\""
+  }
+}
