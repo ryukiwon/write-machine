@@ -41,7 +41,7 @@ export async function liveThrough(db, { from: first, to: last, off = () => false
       const now = fromKst(`${day} ${time}`);
       const from = new Date().toISOString();
       const log = (line) => { const m = /\((.+?)\) (\w+)/.exec(line); if (m) done.push(`${day.slice(8)} ${time} ${m[1]} ${m[2]}`); };
-      await runRound({ db, secrets: () => ({}), log, now: () => now, delays, deps: { collect: async () => {}, show: async () => null, ...deps } });
+      await runRound({ db, secrets: () => ({}), log, now: () => now, delays, deps: { collect: async () => {}, show: async () => null, notices: async () => {}, ...deps } });
       // 진짜로는 지금 시각이 적히지만, 시험에서는 흉내 낸 시각으로 바꿔 적는다.
       const until = new Date().toISOString();
       for (const column of ['posted_at', 'updated_at']) db.prepare(`UPDATE posts SET ${column} = ? WHERE ${column} BETWEEN ? AND ?`).run(now.toISOString(), from, until);

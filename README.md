@@ -18,8 +18,8 @@
 | 기간 | 2026.12 ~ 진행 중 |
 | 구분 | 개인 프로젝트. 기획, 기능과 운영 규칙 결정, 결과 확인은 직접 하고 설계와 코드는 Claude Code와 함께 만들었습니다 |
 | 기술 | Node.js 24, SQLite, X API v2(OAuth 2.0 PKCE), Windows 작업 스케줄러. 외부 패키지 없이 Node.js 기본 모듈만 씁니다 |
-| 규모 | 앞으로 다섯 달의 공연 955건을 받아 916건을 14개 장르로 나누고, 예매처와 공연장 9곳의 티켓 공지를 함께 봅니다 (2026.12.29 기준) |
-| 시험 | 자동 시험 99개 |
+| 규모 | 앞으로 다섯 달의 공연 1,001건을 받아 950건을 14개 장르로 나누고, 예매처와 공연장 9곳의 티켓 공지를 함께 봅니다 (2026.12.29 기준) |
+| 시험 | 자동 시험 129개 |
 | 상태 | 수집과 예약 실행은 켜 두고 지켜보는 중이고, 게시는 시험 모드입니다. **실제 X 계정에는 아직 올리지 않았습니다** |
 
 ## 구조
@@ -48,7 +48,7 @@ flowchart TB
 글을 보내는 도중에 연결이 끊기면 올라갔는지 알 수 없습니다. 그냥 다시 보내면 같은 글이 두 번 올라갈 수 있습니다.
 
 - **자리 잡기**: `posts`에 `UNIQUE (account, slot)`을 걸고, `BEGIN IMMEDIATE` 트랜잭션 안에서 게시 시각 하나를 먼저 차지합니다. 예약 실행과 화면의 ‘지금 올리기’가 겹쳐도 한쪽만 진행합니다.
-- **보낸 표시**: 보내기 **전에** 표시(`send_key`)를 저장합니다. 다음에 이 표시가 남아 있으면 내 최근 글부터 조회해서, 이미 올라갔으면 그 글을 이어받고 없을 때만 다시 보냅니다.
+- **보낸 표시**: 보내기 **전에** 표시(`send_key`)를 저장합니다. 다음에 이 표시가 남아 있으면 내 최근 글부터 조회해서, 이미 올라갔으면 그 글을 이어받고 없을 때만 다시 보냅니다. 다음 실행에서 다시 보낼 때는 ‘D-3’ 같은 말이 틀리지 않도록 글을 새로 씁니다.
 - **댓글 따로**: 본문은 올라갔는데 댓글만 실패하면 댓글만 다시 답니다.
 
 ```mermaid
@@ -100,6 +100,27 @@ flowchart LR
 
 <sub>업로드 예정. 글을 바꾸거나 고치거나 다른 시각으로 옮길 수 있습니다. · 공연 정보 출처: (재)예술경영지원센터 공연예술통합전산망(www.kopis.or.kr)</sub>
 
+### 4. 틀린 소식을 올리지 않기
+
+공연 제목에 든 이름만 믿으면 이름이 같은 다른 가수로 잘못 알리게 됩니다. 실제로 해외 밴드 ‘웬디 완더’를 가수 ‘웬디’로 알아본 적이 있습니다. 날짜도 받아 둔 뒤에 바뀝니다.
+
+```mermaid
+flowchart LR
+  read["새로 받은<br/>공연, 티켓"] --> doubt{"이름, 날짜,<br/>장소가 맞나?"}
+  doubt -->|맞음| post["글로<br/>올리기"]
+  doubt -->|의심스러움| ask["사람에게<br/>묻기"]
+  ask -->|맞다고 대답| post
+  post --> watch{"올린 뒤에<br/>바뀌었나?"}
+  watch -->|바뀜| fix["그 글에 댓글로<br/>바로잡기"]
+```
+
+- **이름**: 제목에서 이름 앞뒤에 붙은 말, KOPIS의 내한 표시, 출연진을 맞춰 봅니다. 사람이 맞다고 하면 주최사까지 기억해서 같은 것을 다시 묻지 않습니다.
+- **날짜와 장소**: KOPIS와 예매처가 같은 공연을 다르게 적었으면 둘 다 멈춥니다.
+- **올린 뒤**: 글에 적은 날짜, 시각, 장소를 남겨 두고 새로 받은 것과 견줍니다. 바뀌었으면 댓글을 한 번만 답니다. 알린 공연이 KOPIS에서 사라지면 취소됐다고 넘겨짚지 않고 사람에게 묻습니다.
+- 의심은 저장하지 않고 볼 때마다 다시 계산합니다. KOPIS나 예매처가 내용을 고치면 질문이 저절로 없어지고, 그동안 빈 시각에는 다음 소식이 올라갑니다.
+
+코드 [`src/checks.js`](src/checks.js), [`src/facts.js`](src/facts.js), [`src/fixes.js`](src/fixes.js) · 시험 [`test/checks.test.js`](test/checks.test.js)
+
 ## 그 밖에 푼 문제
 
 | 문제 | 해결 | 코드 |
@@ -108,7 +129,9 @@ flowchart LR
 | X의 갱신 토큰은 한 번 쓰면 바뀜 | 새 토큰을 받자마자 임시 파일에 쓰고 이름을 바꿔 저장합니다. 끝나기 60초 전부터 미리 받고, 401이 오면 한 번만 다시 받습니다 | [`x.js`](src/platforms/x.js), [`secrets.js`](src/secrets.js) |
 | 다시 하면 될 오류와 사람이 고쳐야 할 오류가 섞임 | 연결 끊김·429·5xx는 30초, 2분, 5분, 15분 뒤에 다시 시도합니다. 로그인이 풀렸거나 계정이 잠기면 연결을 끊고, 다시 연결할 때까지 X를 부르지 않습니다 | [`http.js`](src/http.js), [`pipeline.js`](src/pipeline.js) |
 | 수집처 한 곳이 멈춤 | 곳마다 따로 처리해 나머지는 계속 받고, 멈춘 곳은 전에 받은 자료를 씁니다. 빈 목록이 오면 믿지 않고 자료를 지키며, 사흘 넘게 새 일정을 못 받으면 게시를 멈춥니다 | [`collect.js`](src/collect.js) |
-| 받아 둔 사이에 일정이 바뀜 | 공연이 가까울수록 자주(12시간, 3일, 7일마다) 다시 확인하고, 이름을 걸고 쓰는 글은 올리기 직전에도 확인합니다(6시간 안에 본 것은 빼고) | [`collect.js`](src/collect.js), [`pipeline.js`](src/pipeline.js) |
+| 요청이 이어지면 KOPIS가 잠깐 막음 | 5초, 20초, 60초를 기다렸다가 다시 묻습니다. 그래도 막혀 있으면 전에 받은 일정으로 글을 올리고, 한 시간마다 다시 받아 봅니다 | [`kopis.js`](src/sources/kopis.js), [`round.js`](src/round.js) |
+| 받아 둔 사이에 일정이 바뀜 | 공연이 가까울수록 자주(12시간, 3일, 7일마다) 다시 확인하고, 글에 담을 공연과 티켓은 올리기 직전에도 확인합니다(몇 시간 안에 본 것은 빼고) | [`collect.js`](src/collect.js), [`pipeline.js`](src/pipeline.js) |
+| 혼자 도는 프로그램이라 실패해도 모름 | 글이 올라가지 않으면 Windows 알림을 띄웁니다. 같은 글이 되풀이해서 실패할 때는 처음 한 번만 알립니다 | [`notify.js`](src/notify.js) |
 | 공지마다 날짜를 다르게 적음 | ‘오후 2시’, `2:00PM`, 해가 없는 날짜, 선예매와 일반예매를 읽는 규칙을 한곳에 모아 9곳이 함께 씁니다 | [`notice.js`](src/sources/notice.js) |
 | 여러 곳이 같은 티켓을 알림 | 여는 시각이 같고 이름과 공연 기간이 겹치면 하나로 묶고, 살 수 있는 곳을 함께 적습니다 | [`topics.js`](src/topics.js) |
 | 다른 웹사이트가 로컬 서버를 부를 수 있음 | 127.0.0.1에만 열고 Host, Origin, Content-Type을 확인합니다. 키는 저장소 밖에 두고 화면에는 채워졌는지만 알려 줍니다 | [`server.js`](src/server.js) |
@@ -121,12 +144,14 @@ erDiagram
   openings }o--o{ posts : "담은 티켓"
   accounts ||--o{ posts : "올린 글"
   accounts ||--o{ pins : "미리 정한 글"
+  shows ||--o{ changes : "바뀐 일정"
 
   shows {
     TEXT id PK "KOPIS 번호"
     TEXT start_date
     TEXT venue
     TEXT category
+    TEXT organizer "주최, 기획사"
     TEXT checked_at "확인한 때"
   }
   openings {
@@ -152,6 +177,8 @@ erDiagram
     TEXT send_key "보낸 표시"
     TEXT main_id "본문 번호"
     TEXT reply_id "댓글 번호"
+    TEXT facts "글에 적은 날짜, 장소"
+    TEXT fixes "바로잡는 댓글"
   }
   pins {
     INTEGER account PK
@@ -160,9 +187,16 @@ erDiagram
     TEXT text "고친 문구"
     TEXT facts "고칠 때 날짜, 장소"
   }
+  changes {
+    INTEGER id PK
+    TEXT show
+    TEXT fact "날짜, 시각, 장소"
+    TEXT old_value
+    TEXT new_value
+  }
 ```
 
-이 밖에 상품 링크(`links`), 설정(`settings`), 직접 더한 아티스트(`artists`), 올리지 않기로 한 글(`hidden`) 표가 있습니다. 전체 정의는 [`src/db.js`](src/db.js)에 있습니다.
+이 밖에 상품 링크(`links`), 설정(`settings`), 직접 더한 아티스트(`artists`), 올리지 않기로 한 글(`hidden`), 의심스러운 공연에 사람이 한 대답(`answers`) 표가 있습니다. 전체 정의는 [`src/db.js`](src/db.js)에 있습니다.
 
 <details>
 <summary><b>로컬 API</b></summary>
@@ -178,6 +212,7 @@ erDiagram
 | `POST /api/plan/{options,choose,edit,write,rest,clear,move,hide,unhide}` | 업로드 예정 바꾸기 |
 | `POST /api/accounts/{save,mode,rest,remove}` | 계정 |
 | `POST /api/x/{connect,disconnect}`, `keys`, `my-ip` | 바깥 서비스 연결 |
+| `POST /api/answer`, `answer/undo` | 의심스러운 공연에 대답하기, 되돌리기 |
 | `POST /api/links/{add,remove}`, `openings/{add,remove}`, `artists/add` | 손으로 넣는 자료 |
 | `POST /api/settings`, `automation` | 설정, Windows 예약 켜고 끄기 |
 
@@ -189,7 +224,7 @@ erDiagram
 npm test
 ```
 
-- 99개이고 10초쯤 걸립니다. 바깥으로는 아무것도 보내지 않습니다.
+- 129개이고 10초 남짓 걸립니다. 바깥으로는 아무것도 보내지 않습니다.
 - X, 쿠팡, 토스 자리에는 직접 만든 로컬 HTTP 서버를 둡니다. 글을 저장하고 연결 끊기, 토큰 만료, 한도 초과를 일부러 일으킵니다.
 - 지금 시각을 밖에서 넣을 수 있게 해서, 며칠 동안의 예약 실행을 그대로 돌려 봅니다.
 
@@ -203,7 +238,7 @@ cd write-machine
 npm start
 ```
 
-- KOPIS 키 없이 열면 2026년 12월에 받아 둔 예시 공연 40건을 보여 줍니다. 마지막 공연이 2027년 5월 8일이라 그 뒤에는 비게 됩니다.
+- KOPIS 키 없이 열면 2026년 12월에 받아 둔 예시 공연 40건을 보여 줍니다. 언제 열어도 앞으로 열리는 공연으로 보이게 날짜를 옮기므로 실제 일정과 다릅니다.
 - 처음 열 때 티켓 공지 9곳을 한 번 읽습니다. 설정에서 곳마다 끌 수 있습니다.
 - 모든 계정이 시험 모드로 시작하고, 자동 실행은 설정에서 켜기 전까지 돌지 않습니다.
 
@@ -219,8 +254,10 @@ npm start
 | `src/topics.js`, `src/plan.js` | 알릴 소식 고르기, 앞으로 2주 미리 계산 |
 | `src/compose.js`, `src/products.js` | 글쓰기, 상품 고르기 |
 | `src/collect.js`, `src/sources/` | KOPIS와 티켓 공지 수집 |
+| `src/checks.js`, `src/facts.js`, `src/fixes.js` | 의심스러운 공연 가려내기, 바뀐 일정 찾기, 댓글로 바로잡기 |
 | `src/platforms/`, `src/shops/` | X, 쿠팡 파트너스, 토스 쉐어링크 |
 | `src/server.js`, `src/state.js` | 대시보드 서버와 로컬 API |
+| `src/notify.js` | 실패하면 Windows 알림 띄우기 |
 | `public/` | 대시보드. 프레임워크 없는 HTML, CSS, JS |
 | `test/` | 자동 시험과 가짜 서버 |
 | `docs/` | 사용법, 화면 사진 |
@@ -229,7 +266,7 @@ npm start
 
 - 실제 X 계정에는 아직 올리지 않았습니다. X, 쿠팡, 토스 연결은 공식 문서에 맞춰 만든 가짜 서버로만 확인했습니다.
 - 한 사람이 PC 한 대에서 쓰는 프로그램입니다. 자동 실행은 Windows에서만 됩니다.
-- 올린 뒤에 취소되거나 날짜가 바뀐 공연은 알아채지 못합니다. KOPIS에는 취소를 알려 주는 항목이 없습니다.
+- 취소된 공연을 스스로 알아내지는 못합니다. KOPIS에 취소를 알려 주는 항목이 없어서, 사라진 공연을 사람에게 묻고 대답한 대로 알립니다.
 - 예매처가 공지 화면을 바꾸면 그곳은 읽지 못합니다. 조용히 넘어가지 않고 화면에 알립니다.
 
 ## 출처

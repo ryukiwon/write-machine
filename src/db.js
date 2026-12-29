@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS shows (
   visit INTEGER NOT NULL DEFAULT 0, festival INTEGER NOT NULL DEFAULT 0,
   field TEXT NOT NULL DEFAULT 'music',
   rank INTEGER, ranked INTEGER NOT NULL DEFAULT 0, -- 지금 순위, 순위에 한 번이라도 들었는지
-  registered TEXT -- KOPIS에 처음 오른 때
+  registered TEXT, -- KOPIS에 처음 오른 때
+  players TEXT NOT NULL DEFAULT '', organizer TEXT -- 출연진, 그리고 주최·주관·기획사. organizer가 NULL이면 아직 자세히 보지 않은 공연이다.
 );
 
 CREATE TABLE IF NOT EXISTS openings (
@@ -74,7 +75,19 @@ CREATE TABLE IF NOT EXISTS posts (
   main_id TEXT, reply_id TEXT, send_key TEXT, error TEXT,
   steps TEXT NOT NULL DEFAULT '[]', cost REAL NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, posted_at TEXT,
+  facts TEXT NOT NULL DEFAULT '[]', fixes TEXT NOT NULL DEFAULT '[]', -- 글에 적은 날짜와 장소, 바뀌었다고 알린 댓글(fixes.js)
   UNIQUE (account, slot)
+);
+
+-- 자세히 본 공연의 날짜, 시각, 장소가 바뀐 기록
+CREATE TABLE IF NOT EXISTS changes (
+  id INTEGER PRIMARY KEY, show TEXT NOT NULL, title TEXT NOT NULL, artist TEXT, category TEXT,
+  fact TEXT NOT NULL, old_value TEXT NOT NULL, new_value TEXT NOT NULL, at TEXT NOT NULL
+);
+
+-- 확인 필요 목록에 사람이 한 대답(checks.js). 같은 것을 다시 묻지 않으려고 적어 둔다.
+CREATE TABLE IF NOT EXISTS answers (
+  key TEXT PRIMARY KEY, answer TEXT NOT NULL, about TEXT NOT NULL, created_at TEXT NOT NULL
 );
 `;
 
@@ -102,12 +115,27 @@ const FIRST_ACCOUNTS = [
   ['클래식·재즈', ['jazz', 'classic'], ['12:00', '18:00']],
 ];
 
+/** 전에 만든 데이터에 없는 칸을 더한다. 있던 칸은 건드리지 않아서, 옛 코드로 켜 둔 대시보드도 그대로 쓸 수 있다. */
+function addColumns(db) {
+  const latest = new DatabaseSync(':memory:');
+  latest.exec(SCHEMA);
+  const columns = (from, table) => from.prepare(`PRAGMA table_info(${table})`).all();
+  for (const { name: table } of latest.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()) {
+    const have = new Set(columns(db, table).map((c) => c.name));
+    for (const { name, type, notnull, dflt_value: value } of columns(latest, table)) {
+      if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}${notnull ? ' NOT NULL' : ''}${value === null ? '' : ` DEFAULT ${value}`}`);
+    }
+  }
+  latest.close();
+}
+
 export function openDb(dir = DATA_DIR) {
   mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(join(dir, 'data.db'));
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
   transaction(db, () => {
+    addColumns(db);
     if (db.prepare('SELECT 1 FROM accounts').get()) return;
     const now = new Date();
     const add = db.prepare('INSERT INTO accounts (name, categories, times, started_at, created_at) VALUES (?, ?, ?, ?, ?)');

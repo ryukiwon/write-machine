@@ -1,6 +1,6 @@
 // 업로드 예정: 어느 계정에 어느 글이 언제 올라가는지 보고, 미리 바꾼다.
 import { X_LIMIT, weight } from './text.js';
-import { $, accountOf, act, ask, dayWord, el, paint, press, segments, shortDay, state, table, tag, thread, tight, today, when } from './ui.js';
+import { $, SAMPLE, accountOf, act, ask, dayWord, el, news, outLink, paint, press, segments, shortDay, state, table, tag, thread, tight, today, when } from './ui.js';
 
 const DAYS_SHOWN = 7;
 const HOW = { topic: '직접 고른 글', edited: '고친 문구', text: '직접 쓴 글', rest: '쉬기' };
@@ -103,7 +103,7 @@ function renderDetail(entry) {
       note && el('p', { className: 'hint warn' }, note),
       work ? work(entry) : [
         post && thread(post, accountOf(entry.account), post.kind === 'text' ? ['직접 쓴 글에는 상품 댓글을 달지 않아요.'] : undefined),
-        post?.sample && el('p', { className: 'hint' }, '아직 예시 공연이에요. KOPIS 키를 넣으면 실제 최신 일정으로 바뀌어요.'),
+        post?.sample && el('p', { className: 'hint' }, SAMPLE),
         actions(entry),
       ],
     ].flat();
@@ -151,7 +151,8 @@ function actions(entry) {
     how !== 'rest' && press('이 시각은 쉬기', (button) => change(button, 'rest', entry, {}, '이 시각은 쉬어요.')),
   ].filter(Boolean),
   post && !own && press(hideLabel(post), (button) => change(button, 'hide', entry, {}, '앞으로 올리지 않아요. 위쪽 목록에서 되돌릴 수 있어요.')),
-  pinned && press('자동으로 되돌리기', (button) => change(button, 'clear', entry, {}, '규칙대로 다시 골랐어요.')));
+  pinned && press('자동으로 되돌리기', (button) => change(button, 'clear', entry, {}, '규칙대로 다시 골랐어요.')),
+  post?.artist && outLink(news(`${post.artist} 공연 취소`), '취소 소식 찾아보기'));
 }
 
 const cancel = () => press('취소', stop);

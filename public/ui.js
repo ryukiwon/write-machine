@@ -3,6 +3,7 @@ export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 export const DAY = 86400000;
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+export const SAMPLE = '예시 공연이라 날짜가 실제와 달라요. KOPIS 키를 넣으면 진짜 일정으로 바뀌어요.';
 
 /** 서버가 마지막으로 알려 준 상태(src/state.js) */
 export let state = null;
@@ -41,16 +42,20 @@ export function paint(selector, key, build) {
   painted.set(selector, mark);
 }
 
+/** 1001 → '1,001' */
+export const commas = (n) => n.toLocaleString('ko');
 export const tag = (text, kind = '') => el('span', { className: `tag ${kind}` }, text);
 export const setTag = (node, text, kind = '') => { node.className = `tag ${kind}`; node.textContent = text; };
 export const outLink = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
+/** 취소나 연기 소식은 뉴스에서 직접 확인한다. */
+export const news = (words) => `https://search.naver.com/search.naver?where=news&query=${encodeURIComponent(words)}`;
 export const kind = (category) => (category ? el('span', { className: 'kind', data: { category } }, state.categoryNames[category]) : null);
 export const tile = (name, tone) => el('span', { className: 'tile', data: { tone } }, icon(name));
 export const avatar = (name, category) => el('span', { className: 'avatar', 'aria-hidden': 'true', data: category ? { category } : {} }, [...name][0].toUpperCase());
 export const person = (name, category, text = name) => el('span', { className: 'person' }, avatar(name ?? text, category), text);
 export const segments = (items, current, pick) => items.map(([id, name, count]) => el('button', {
   type: 'button', 'aria-pressed': String(id === current), on: { click: () => pick(id) },
-}, name, count !== undefined && el('b', {}, count)));
+}, name, count !== undefined && el('b', {}, commas(count))));
 
 /** 누르면 run(그 버튼)을 부르는 버튼 */
 export const press = (text, run, props = {}) => el('button', { type: 'button', ...props, on: { click: (e) => run(e.currentTarget) } }, text);
@@ -200,7 +205,7 @@ export function onSubmit(form, path, read, done, after) {
 /* ---------- X에 올라갈 모습 ---------- */
 
 /** empty는 댓글이 없을 때 보여 줄 말. null이면 아무 말도 하지 않는다. */
-export function thread({ main, mainWeight, reply, replyWeight }, account, empty = ['맞는 상품 링크가 없어서 댓글 없이 올라가요. ', el('a', { href: '#products' }, '상품 링크 넣기')]) {
+export function thread({ main, mainWeight, reply, replyWeight, fixes = [] }, account, empty = ['맞는 상품 링크가 없어서 댓글 없이 올라가요. ', el('a', { href: '#products' }, '상품 링크 넣기')]) {
   const name = account?.x?.name ?? account?.name ?? '지운 계정';
   const part = (label, text, count) => el('div', { className: 'post' }, avatar(name), el('div', {},
     el('header', {}, el('strong', {}, name), el('span', {}, count ? `${label} ${count}/280` : label)),
@@ -208,5 +213,6 @@ export function thread({ main, mainWeight, reply, replyWeight }, account, empty 
   return el('div', { className: 'thread' },
     part('본문', main, mainWeight),
     reply && part('댓글', reply, replyWeight),
+    fixes.map(({ text, at, sent, late, error }) => part(sent ? `바뀐 일정 댓글 ${when(at)}` : late ? '제때 달지 못한 댓글' : error ? '댓글을 달지 못해서 다시 달 예정' : '곧 달 댓글', text)),
     !reply && empty && el('div', { className: 'post' }, el('p', { className: 'no-reply' }, ...empty)));
 }

@@ -34,6 +34,9 @@ export function squeeze(text) {
   return (text ?? '').replace(/\s+/g, ' ').trim();
 }
 
+/** 같은 이름인지 견줄 때 쓰는 글자. 띄어쓰기, 기호, 대소문자를 뺀다. */
+export const letters = (text) => text.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+
 export function decodeEntities(text) {
   const named = { lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', amp: '&' };
   return (text ?? '').replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (all, code) => {

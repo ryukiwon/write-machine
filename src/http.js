@@ -1,3 +1,5 @@
+import { squeeze } from './text.js';
+
 /**
  * 바깥 서비스가 돌려준 오류.
  * retry: 잠시 뒤 다시 시도해 볼 만하다. unsent: 글이 올라가지 않은 것이 확실하다. reconnect: 사람이 계정을 다시 연결해야 풀린다.
@@ -37,6 +39,6 @@ export async function requestText(url, options = {}) {
   throw new RemoteError(`${options.label ?? '사이트'}가 오류를 돌려줬어요 (${status}).`, {
     status,
     retry: status === 429 || status >= 500,
-    detail: body.slice(0, 300),
+    detail: squeeze(body.replace(/<[^>]*>/g, ' ')).slice(0, 300),
   });
 }

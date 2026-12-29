@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { extname } from 'node:path';
 import { MOST_ACCOUNTS, allTimes, getAccount, loadAccounts, putAccount, removeAccount, saveAccount } from './accounts.js';
 import { classify, loadArtists } from './artists.js';
+import { answerTo, takeBack } from './checks.js';
 import { collect, rematch } from './collect.js';
 import { getSettings, openDb, saveSettings } from './db.js';
 import { UserError, need } from './errors.js';
@@ -293,6 +294,10 @@ const actions = {
   'plan/move': (body) => ({ moved: moveTo(db, place(body), upcoming()) }),
   'plan/hide': (body) => { hideAt(db, place(body), upcoming()); },
   'plan/unhide': ({ id }) => { unhide(db, Number(id)); },
+
+  /* 확인 필요에서 대답한 것 */
+  answer: ({ key, answer }) => { answerTo(db, { key: String(key), answer: String(answer) }); },
+  'answer/undo': ({ key }) => { takeBack(db, key); },
 
   'links/add': async (body) => {
     const artist = String(body.artist ?? '').trim();

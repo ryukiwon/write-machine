@@ -4,6 +4,7 @@ import test from 'node:test';
 import { getAccount, putAccount, rulesOf } from '../src/accounts.js';
 import { loadSamples } from '../src/collect.js';
 import { composeMain } from '../src/compose.js';
+import { toldOf } from '../src/facts.js';
 import { GENRES } from '../src/genres.js';
 import { planAhead } from '../src/plan.js';
 import { X_LIMIT, looksLikeUrl, weight } from '../src/text.js';
@@ -80,6 +81,31 @@ test('모음 글의 제목은 담은 장르와 날짜에 맞춘다', () => {
     list(['idol', '2027-01-02'], ['jazz', '2027-01-03'], ['band', '2027-01-30']), list(['musical', '2027-01-02'], ['play', '2027-01-03']),
   ].map((topic) => [topic.headline, topic.category]);
   assert.deepEqual(heads, [['다가오는 아이돌 콘서트 (1.2–1.5)', 'idol'], ['다가오는 발라드·추억의 가요 공연 (1.2)', null], ['다가오는 공연 (1.2–1.30)', null], ['곧 개막하는 뮤지컬·연극 (1.2–1.3)', null]]);
+});
+
+test('달이 바뀔 무렵 그 달의 내한 공연을 한 번 모아 알리고, 거기에 실은 공연도 하나씩 알린다', () => {
+  const visit = (artist, start, more) => showOf(artist, 'world', `${artist} 내한공연`, { start_date: start, ...more });
+  const shows = [
+    ...Array.from({ length: 16 }, (_, i) => visit(`이름이 긴 가수 ${i + 1}`, `2027-01-${i + 12}`)), visit('마룬5', '2027-01-30', { venue: '킨텍스' }),
+    visit('오사카 밴드', '2027-01-20', { area: '부산광역시', category: 'jpop' }), visit('오사카 밴드', '2027-01-21', { category: 'jpop' }), visit('다음 달 가수', '2027-02-01'), visit('국내 밴드', '2027-01-29', { category: 'band' }),
+  ];
+  const plan = days(dataOf({ shows }), 24, { from: '2026-12-24' });
+  const months = plan.filter(([, topic]) => topic.kind === 'month');
+  assert.deepEqual(months.map(([at, topic]) => [at, topic.items, topic.headline, topic.category]), [['2026-12-25 12:00', ['month:2027-01'], '1월 내한 공연 18팀', 'world']]);
+  const [[, topic]] = months;
+  const text = write(topic, '2026-12-25');
+  assert.match(text, /^🌏 1월 내한 공연 18팀\n\n1\.12\(화\) 이름이 긴 가수 1\n[^]+\n1\.30\(토\) 마룬5\n외 \d+팀\n\n/, '공연장이 큰 공연은 뒤에 열려도 싣는다');
+  assert.equal(topic.shows.length + topic.rest, 18);
+  const alone = new Set(plan.flatMap(([, { items }]) => items));
+  assert.deepEqual(shows.filter(({ id }) => !alone.has(id)), [], '모음에 실었어도 따로 알린다');
+  assert.deepEqual(toldOf(topic)[0].facts, { 날짜: '1.12(화)' });
+
+  const late = dataOf({ shows, history: [] });
+  assert.equal(pickTopic(late, fromKst('2027-01-04 12:00')).kind, 'month');
+  assert.equal(pickTopic(late, fromKst('2027-01-05 12:00')).kind, 'show', '그 달이 며칠 지나면 모으지 않는다');
+  assert.equal(pickTopic(dataOf({ shows: shows.slice(0, 4) }), fromKst('2026-12-28 12:00')).kind, 'show', '몇 팀뿐이면 모으지 않는다');
+  assert.match(write(makeTopic(dataOf({ shows: shows.slice(16) }), { kind: 'month', items: ['month:2027-01'] }, NOW), '2026-12-28'), /\n1\.20\(수\)부터 오사카 밴드\n1\.30\(토\) 마룬5\n\n.+\n자료 KOPIS\n#내한공연$/);
+  assert.equal(pickTopic(dataOf({ shows: shows.filter((s) => s.category === 'world'), categories: ['band', 'world'] }), NOW).headline, '1월 해외 가수 내한 17팀', 'J-POP을 다른 계정이 맡았으면 전체인 것처럼 적지 않는다');
 });
 
 test('뮤지컬, 연극, 클래식은 예매 순위에 들었거나 아는 이름만 따로 알리고, 나머지는 새 소식이 없는 날 장르마다 모은다', () => {

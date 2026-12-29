@@ -2,15 +2,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { classify, loadArtists, makeArtist, matchArtist, parseArtistFile } from '../src/artists.js';
-import { collect } from '../src/collect.js';
+import { collect, loadSamples } from '../src/collect.js';
 import { getSettings, saveSettings } from '../src/db.js';
 import { RemoteError } from '../src/http.js';
 import { GENRES } from '../src/genres.js';
-import { parseDetailRow, parseListRow, parseRankRow, parseRows, venueName } from '../src/sources/kopis.js';
+import { getShow, parseDetailRow, parseListRow, parseRankRow, parseRows, venueName } from '../src/sources/kopis.js';
 import { parseShowDates, parseWhen, readOpenTimes, linesOf } from '../src/sources/notice.js';
 import { SITES } from '../src/sources/sites.js';
 import { busanShowDay, pageData, parseBalconyDetail, parseBalconyList, parseArkoList, parseBusanList, parseLgList, parseSacDetail, parseSacList, parseSeenseeDetail, parseSeenseeList, parseSejongDetail, parseSejongList, parseSjacDetail, parseSjacList } from '../src/sources/venues.js';
 import { parseDetail, parseList } from '../src/sources/yes24.js';
+import { weekday } from '../src/time.js';
 import { tempDb } from './helpers.js';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
@@ -40,6 +41,33 @@ test('KOPIS 오류를 알아본다', () => {
   assert.deepEqual(parseRows(error('04')), []);
   assert.deepEqual(parseRows('<?xml version="1.0"?><dbs/>'), []);
   assert.throws(() => parseRows('<html>점검 중</html>'), /알아볼 수 없는/);
+});
+
+test('KOPIS가 요청을 잠깐 막으면 기다렸다가 다시 묻고, 계속 막으면 그만둔다', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const blocked = () => new Response('<HTML><TITLE>400 Bad Request</TITLE><BODY><H1>Request Blocked</H1></BODY></HTML>', { status: 400 });
+  const answers = [blocked, blocked, () => new Response(fixture('kopis-detail.xml'))];
+  const { mock: asked } = t.mock.method(globalThis, 'fetch', async () => (answers.shift() ?? blocked)());
+  /** 기다리는 시간을 1초씩 흘려보내며 답을 받는다. */
+  const through = async (work) => {
+    let waited = 0;
+    let done = false;
+    work.catch(() => {}).finally(() => { done = true; });
+    for (; !done && waited < 200; waited += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+      t.mock.timers.tick(1000);
+    }
+    return waited;
+  };
+  const show = getShow('k', 'PF1');
+  assert.ok(await through(show) <= 30);
+  assert.equal((await show).venue, '올림픽공원 KSPO DOME (체조경기장)');
+  assert.equal(asked.callCount(), 3);
+
+  const never = getShow('k', 'PF1');
+  assert.ok(await through(never) <= 90, '막혀 있어도 2분 안에 그만둔다');
+  await assert.rejects(never, { name: 'RemoteError', retry: true, message: /막고 있어요/, detail: '400 Bad Request Request Blocked' });
+  assert.equal(asked.callCount(), 3 + 4);
 });
 
 test('공연장 이름에서 옛 이름과 되풀이를 뺀다', () => {
@@ -235,6 +263,44 @@ test('뮤지컬, 연극, 클래식은 새로 시작하는 공연만 순위와 �
   assert.equal(second.ok, true);
   assert.match(second.note, /^연극 일정은 이번에 받지 못해서/);
   assert.deepEqual(saved().map(([id]) => id), ['B', 'C1', 'C2', 'M1', 'P1']);
+});
+
+test('예시 공연은 언제 열어도 앞으로 열리는 공연이고 요일은 그대로이며, 진짜 일정이 있으면 넣지 않는다', async (t) => {
+  const db = tempDb(t);
+  const read = () => db.prepare('SELECT * FROM shows ORDER BY id').all();
+  loadSamples(db, new Date('2026-12-28T03:00:00Z'));
+  const before = read();
+  await collect({ db, secrets: {}, now: new Date('2027-09-15T03:00:00Z'), sites: {} });
+  const after = read();
+  assert.deepEqual([after.length, after.filter((s) => s.start_date > '2027-09-15').length], [40, 40]);
+  const shape = (s) => [s.id, weekday(s.start_date), weekday(s.end_date), Date.parse(s.end_date) - Date.parse(s.start_date)];
+  assert.deepEqual(after.map(shape), before.map(shape));
+
+  db.exec("DELETE FROM shows WHERE id <> (SELECT MIN(id) FROM shows); UPDATE shows SET sample = 0");
+  await collect({ db, secrets: {}, now: new Date('2027-09-15T03:00:00Z'), sites: {} });
+  assert.equal(read().length, 1);
+});
+
+test('KOPIS가 요청을 막고 있으면 받은 것까지만 저장하고, 나머지는 묻지 않는다', async (t) => {
+  const db = tempDb(t);
+  const now = new Date('2026-12-28T03:00:00Z');
+  const row = (id, title) => ({ id, title, start: '2027-01-10', end: '2027-01-10', venue: '고척스카이돔', area: '서울특별시', openRun: false });
+  const asked = [];
+  const blocked = (what) => { asked.push(what); throw new RemoteError('KOPIS가 요청을 막고 있어요.', { retry: true, code: 'blocked' }); };
+  const kopis = {
+    pause: 0, listRanks: async () => [], getShow: async (key, id) => blocked(id),
+    listShows: async (key, field) => (field === 'music' ? [row('A', 'IVE 콘서트'), row('B', '세븐틴 콘서트')] : field === 'musical' ? blocked(field) : []),
+  };
+  const run = () => collect({ db, secrets: { kopisKey: 'k' }, now, kopis, sites: {} });
+  await run();
+  assert.deepEqual(asked, ['musical']);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM shows').get().n, 2);
+  assert.deepEqual([getSettings(db).collect.kopis.ok, getSettings(db).collect.kopis.error], [false, 'KOPIS가 요청을 막고 있어요.']);
+
+  const { listShows } = kopis;
+  kopis.listShows = async (key, field, ...more) => (field === 'music' ? listShows(key, field, ...more) : [row(field, '장화홍련 [서울]')]);
+  await run();
+  assert.equal(asked.length, 2, '자세한 정보도 하나에서 막히면 멈춘다');
 });
 
 test('자세한 정보가 한두 번 안 받아져도 이어서 받고, 잇따라 안 되면 멈추고 알린다', async (t) => {

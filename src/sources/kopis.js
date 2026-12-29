@@ -8,6 +8,9 @@ const BASE = 'https://kopis.or.kr/openApi/restful';
 export const FIELDS = { music: 'CCCD', musical: 'GGGA', play: 'AAAA', classic: 'CCCA' };
 const WINDOW_DAYS = 31;
 const ROWS = 100;
+/** 요청이 몰리면 KOPIS가 잠깐 막는다. 1~2분이면 풀려서, 조금씩 더 오래 기다렸다가 다시 묻는다. */
+const BLOCKED = /Request Blocked/i;
+const BLOCKED_PAUSES = [5, 20, 60].map((s) => s * 1000);
 
 const ERRORS = {
   '01': 'KOPIS가 요청을 알아보지 못했어요. 메일로 받은 키를 그대로 넣었는지 확인해 주세요.',
@@ -74,11 +77,16 @@ export function parseListRow(xml) {
   };
 }
 
+/** 주최, 주관, 기획, 제작. 한 회사가 여러 칸에 되풀이되어서 한 번씩만 적는다. */
+const FIRMS = ['entrpsnmH', 'entrpsnmS', 'entrpsnmA', 'entrpsnmP', 'entrpsnm'];
+const firmsOf = (xml) => [...new Set(FIRMS.flatMap((name) => tag(xml, name).split(/,\s*/)).filter(Boolean))].join(', ');
+
 export function parseDetailRow(xml) {
   return {
     ...parseListRow(xml),
     times: tag(xml, 'dtguidance'),
     cast: tag(xml, 'prfcast'),
+    organizer: firmsOf(xml),
     visit: tag(xml, 'visit') === 'Y',
     festival: tag(xml, 'festival') === 'Y',
     registered: tag(xml, 'frstregdt').slice(0, 16) || null, // KOPIS에 처음 오른 때. '2026-12-28 16:39'
@@ -95,7 +103,15 @@ const compact = (ymd) => ymd.replaceAll('-', '');
 
 async function call(path, params, key) {
   const url = `${BASE}${path}?${new URLSearchParams({ service: key, ...params })}`;
-  return parseRows(await requestText(url, { label: 'KOPIS' }));
+  for (let tries = 0; ; tries += 1) {
+    try {
+      return parseRows(await requestText(url, { label: 'KOPIS' }));
+    } catch (error) {
+      if (!BLOCKED.test(error.detail)) throw error;
+      if (tries === BLOCKED_PAUSES.length) throw new RemoteError('KOPIS가 요청을 막고 있어요. 나중에 다시 받아요.', { retry: true, status: error.status, detail: error.detail, code: 'blocked' });
+      await wait(BLOCKED_PAUSES[tries]);
+    }
+  }
 }
 
 /** 오늘부터 days일 안에 열리는 한 분야의 공연 목록. kids면 어린이 공연만 */

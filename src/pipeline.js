@@ -1,9 +1,10 @@
 // 계정 하나의 게시 시각 하나를 처음부터 끝까지 처리한다. 진행 상황은 단계마다 저장해서 대시보드가 그대로 보여 준다.
 import { getAccount, rulesOf, saveAccount } from './accounts.js';
 import { loadArtists } from './artists.js';
-import { collect, saveDetail } from './collect.js';
+import { collect, rereadNotices, saveDetail } from './collect.js';
 import { composeReply, writeMain } from './compose.js';
-import { getSettings, transaction } from './db.js';
+import { getSettings, saveSettings, transaction } from './db.js';
+import { toldOf } from './facts.js';
 import { RemoteError, wait } from './http.js';
 import { clearPin } from './pins.js';
 import { connectX } from './platforms/connect.js';
@@ -23,14 +24,16 @@ export const STEPS = [
 ];
 
 const STALE_HOURS = 0.5;
+const STOPPED = '진행하던 중에 프로그램이 멈췄어요.';
 const COLLECT_EVERY_HOURS = 2.5; // 새 소식은 3시간쯤마다 올라가므로, 올리기 전에 새로 받게 한다.
 const COLLECT_AGAIN_HOURS = 0.5; // 방금 받지 못했으면 계정마다 또 두드리지 않는다.
 const CONFIRM_EVERY_HOURS = 6;
+const REREAD_EVERY_HOURS = 2; // 티켓이 열리는 시각은 하루 안에도 바뀌고, 틀리면 읽는 사람이 표를 놓친다.
 const CONFIRM_PAUSE = 200; // KOPIS는 잇따라 묻는 것을 막는다.
 const MAX_DATA_AGE_HOURS = 72;
 const RETRY_DELAYS = [30, 120, 300, 900].map((s) => s * 1000);
 
-const testPublisher = {
+export const testPublisher = {
   async post({ replyTo }) { return replyTo ? 'test-reply' : 'test-main'; },
   async findSent() { return null; },
 };
@@ -40,9 +43,9 @@ function getPost(db, account, slot) {
   return row && { ...row, steps: JSON.parse(row.steps), items: JSON.parse(row.items), link_ids: JSON.parse(row.link_ids) };
 }
 
-function update(db, id, patch) {
+export function update(db, id, patch) {
   const fields = { ...patch, updated_at: new Date().toISOString() };
-  for (const key of ['steps', 'items', 'link_ids']) if (key in fields) fields[key] = JSON.stringify(fields[key]);
+  for (const key of ['steps', 'items', 'link_ids', 'facts', 'fixes']) if (key in fields) fields[key] = JSON.stringify(fields[key]);
   const names = Object.keys(fields);
   db.prepare(`UPDATE posts SET ${names.map((n) => `${n} = ?`).join(', ')} WHERE id = ?`).run(...names.map((n) => fields[n]), id);
 }
@@ -53,11 +56,14 @@ const later = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)}초` : `${Math.roun
 export function closeStopped(db, now = new Date()) {
   const limit = new Date(now.getTime() - STALE_HOURS * 3600000).toISOString();
   db.prepare(`UPDATE posts SET status = CASE WHEN main_id IS NULL THEN 'failed' ELSE 'reply_failed' END,
-    error = '진행하던 중에 프로그램이 멈췄어요.', steps = replace(steps, '"state":"running"', '"state":"failed"')
-    WHERE status = 'running' AND updated_at < ?`).run(limit);
+    error = ?, steps = replace(steps, '"state":"running"', '"state":"failed"')
+    WHERE status = 'running' AND updated_at < ?`).run(STOPPED, limit);
 }
 
-/** 이 시각의 자리를 잡는다. 다른 실행이 진행 중이거나(다른 계정이어도) 이미 끝난 시각이면 null */
+/**
+ * 이 시각의 자리를 잡는다. 다른 실행이 진행 중이거나(다른 계정이어도) 이미 끝난 시각이면 null.
+ * before는 지난번에 어떻게 실패했는지, unsure는 지난번에 보내다 끊겨서 올라갔는지 모르는 글인지
+ */
 function claim(db, { id, mode }, slot, now) {
   closeStopped(db, now);
   return transaction(db, () => {
@@ -73,7 +79,7 @@ function claim(db, { id, mode }, slot, now) {
       const keep = row.main_id || row.send_key;
       db.prepare("UPDATE posts SET status = 'running', error = NULL, mode = ?, updated_at = ? WHERE id = ?").run(keep ? row.mode : mode, stamp, row.id);
     }
-    return getPost(db, id, slot);
+    return { ...getPost(db, id, slot), before: row && row.error !== STOPPED ? row.status : null, unsure: Boolean(row?.send_key && !row.main_id) };
   });
 }
 
@@ -94,16 +100,21 @@ function stepper(db, post) {
   };
 }
 
-async function gather({ db, secrets, mode, now, step, collectFn }) {
-  step.start('collect');
+/** 새로 받을 때가 됐으면 공연 일정과 티켓 소식을 받는다. */
+export async function refresh({ db, secrets, now, collectFn = collect }) {
   const { kopis: last } = getSettings(db).collect;
   if (hoursSince(last?.at, now) >= COLLECT_EVERY_HOURS && hoursSince(last?.failedAt, now) >= COLLECT_AGAIN_HOURS) await collectFn({ db, secrets, now });
+}
+
+async function gather({ db, secrets, mode, now, step, collectFn }) {
+  step.start('collect');
+  await refresh({ db, secrets, now, collectFn });
   const { collect: { kopis, ...sites } } = getSettings(db);
   if (mode === 'live' && hoursSince(kopis?.at, now) > MAX_DATA_AGE_HOURS) {
     throw new Error(`3일 안에 받은 공연 일정이 없어서 게시를 멈췄어요. ${kopis?.error ?? ''}`.trim());
   }
   const parts = [];
-  if (kopis?.at) parts.push(`공연 ${kopis.count}건${kopis.ok ? '' : ' (이전 자료)'}`);
+  if (kopis?.at) parts.push(`공연 ${(kopis.count ?? 0).toLocaleString('ko')}건${kopis.ok ? '' : ' (이전 자료)'}`);
   else parts.push('예시 공연');
   const notices = Object.keys(SITES).filter((key) => sites[key]?.at);
   const old = notices.filter((key) => !sites[key].ok).length;
@@ -111,24 +122,53 @@ async function gather({ db, secrets, mode, now, step, collectFn }) {
   step.done('collect', parts.join(' · '));
 }
 
-/** 공연 이름을 걸고 쓰는 글은 올리기 직전에 KOPIS에서 날짜와 장소를 한 번 더 확인한다. 달라진 것이 있으면 false */
-async function confirmShows({ db, secrets, topic, now, showFn }) {
-  if (!['show', 'again'].includes(topic.kind) || !secrets.kopisKey) return true;
-  const old = topic.shows.filter((show) => !show.sample && hoursSince(show.checked_at, now) >= CONFIRM_EVERY_HOURS);
-  let same = true;
+/** 바깥에서 답을 받지 못했다고 글까지 멈추지는 않는다. 전에 읽은 대로 올리고, 나중에 달라진 것을 알게 되면 댓글로 바로잡는다. */
+const orSaved = (error) => { if (error.name !== 'RemoteError') throw error; return false; };
+
+/**
+ * 올리기 직전에, 읽은 지 오래된 공연을 KOPIS에서 다시 확인한다. 다시 읽은 것이 있으면 참. asked는 이번에 이미 물어본 것
+ * 답이 없으면 그때를 적어 두고, 다른 계정의 글을 올릴 때는 기다리지 않는다.
+ */
+async function rereadShows({ db, secrets, topic, now, showFn, asked }) {
+  const { collect: { kopis, ...sites } } = getSettings(db);
+  if (!secrets.kopisKey || hoursSince(kopis?.failedAt, now) < COLLECT_AGAIN_HOURS) return false;
+  const old = topic.shows.filter((show) => !show.sample && !asked.has(show.id) && hoursSince(show.checked_at, now) >= CONFIRM_EVERY_HOURS);
+  const read = async ({ id }) => {
+    const latest = await showFn(secrets.kopisKey, id);
+    if (latest) saveDetail(db, latest, now);
+    else db.prepare('DELETE FROM shows WHERE id = ?').run(id);
+    return true;
+  };
+  let found = false;
   for (const [i, show] of old.entries()) {
     if (i) await wait(CONFIRM_PAUSE);
-    const latest = await showFn(secrets.kopisKey, show.id);
-    if (latest) saveDetail(db, latest, now);
-    else db.prepare('DELETE FROM shows WHERE id = ?').run(show.id);
-    if (!latest || latest.start !== show.start_date || latest.end !== show.end_date || latest.times !== show.times || latest.venue !== show.venue) same = false;
+    asked.add(show.id);
+    if (!await read(show).catch(orSaved)) {
+      saveSettings(db, { collect: { ...sites, kopis: { ...kopis, failedAt: now.toISOString() } } });
+      break;
+    }
+    found = true;
   }
-  return same;
+  return found;
+}
+
+/** 올리기 직전에, 읽은 지 오래된 티켓 소식을 그 예매처나 공연장에서 다시 확인한다. 다시 읽은 것이 있으면 참 */
+async function rereadOpenings({ db, topic, now, noticesFn, asked }) {
+  const find = db.prepare('SELECT id, site, listed_at FROM openings WHERE id = ? AND manual = 0');
+  const old = [...new Set((topic.events ?? []).flatMap((e) => e.keys.map((key) => key.replace(/:pre$/, ''))))]
+    .filter((id) => !asked.has(id)).map((id) => find.get(id)).filter((o) => o && hoursSince(o.listed_at, now) >= REREAD_EVERY_HOURS);
+  for (const [name, rows] of Map.groupBy(old, (o) => o.site)) {
+    const again = rows.map(({ id }) => id);
+    for (const id of again) asked.add(id);
+    await noticesFn({ db, now, name, again }).catch(orSaved);
+  }
+  return old.length > 0;
 }
 
 /** 정해 둔 글이나 규칙이 고른 글. 알릴 것이 없으면 topic이 null이다. */
-async function choose({ db, secrets, rules, slot, now, extra, step, showFn }) {
+async function choose({ db, secrets, rules, slot, now, extra, step, showFn, noticesFn }) {
   step.start('topic');
+  const asked = new Set();
   for (let tries = 0; tries < 8; tries += 1) {
     const [data] = readTopicData(db, [rules]);
     const choice = chooseTopic(data, slot, now, { extra });
@@ -137,7 +177,9 @@ async function choose({ db, secrets, rules, slot, now, extra, step, showFn }) {
       step.skip('topic', by === 'me' ? '쉬기로 정해 둔 시각이에요' : '새로 알릴 소식이 없어요');
       return choice;
     }
-    if (await confirmShows({ db, secrets, topic, now, showFn })) {
+    // 다시 읽은 것이 있으면 바뀌었거나 의심스러워졌을 수 있어서 처음부터 다시 고른다.
+    const reread = [await rereadShows({ db, secrets, topic, now, showFn, asked }), await rereadOpenings({ db, topic, now, noticesFn, asked })];
+    if (!reread.includes(true)) {
       step.done('topic', [topic.reason, note].filter(Boolean).join(' · '));
       return choice;
     }
@@ -159,24 +201,22 @@ async function connectProducts({ db, secrets, account, artist, now, step, fillFn
 }
 
 /**
- * 보내다가 연결이 끊기면 올라갔는지 알 수 없다. 그때는 보낸 표시(send_key)를 남겨 두고,
+ * 보내다가 연결이 끊기면 올라갔는지 알 수 없다. 그때는 보낸 표시(key)를 남겨 두고,
  * 다음 시도에서 내 최근 글을 먼저 확인한 뒤 확실히 없을 때만 다시 보낸다.
+ * key는 전에 보내다 만 표시(없으면 null), remember는 표시를 저장하거나 지우는 함수
  */
-async function send({ db, post, publisher, x, message, part }) {
+export async function send({ publisher, x, message, name, key, remember }) {
   const findSent = () => publisher.findSent({ account: x, text: message.text, replyTo: message.replyTo });
-  const remember = (key) => { post.send_key = key; update(db, post.id, { send_key: key }); };
-  if (post.send_key?.startsWith(part)) {
-    const found = await findSent();
-    if (found) return found;
-  } else {
-    remember(`${part}-${post.id}-${Date.now()}`);
-  }
+  const found = key && await findSent();
+  if (found) return found;
+  const mine = key ?? `${name}-${Date.now()}`;
+  if (!key) remember(mine);
   try {
-    return await publisher.post({ ...message, key: post.send_key });
+    return await publisher.post({ ...message, key: mine });
   } catch (error) {
     if (error.code === 'duplicate') {
-      const found = await findSent();
-      if (found) return found;
+      const sent = await findSent();
+      if (sent) return sent;
     }
     const refused = error instanceof RemoteError && error.status >= 400 && error.status < 500;
     if (refused || error.unsent) remember(null);
@@ -191,13 +231,23 @@ async function attempt({ db, secrets, post, now, extra, deps }) {
   const rules = { ...rulesOf(db, getAccount(db, post.account)), mode };
   const { id: account, x } = rules;
   const publisher = mode === 'live' ? deps.publisher(rules, secrets) : testPublisher;
+  const sendPart = (part, message) => send({
+    publisher, x, message, name: `${part}-${post.id}`, key: post.send_key?.startsWith(part) ? post.send_key : null,
+    remember: (key) => { post.send_key = key; update(db, post.id, { send_key: key }); },
+  });
   try {
     if (mode === 'live' && !x) throw new Error('X 계정 연결이 풀려서 올리지 않았어요. 설정에서 다시 연결해 주세요.');
 
     if (!post.main_id) {
+      // 올라가지 않은 것이 확실하면 처음부터 다시 고른다. 전에 써 둔 글을 그대로 보내면 그사이 날이 바뀌었을 때 'D-3' 같은 말이 틀린다.
+      if (post.unsure && !await publisher.findSent({ account: x, text: post.main_text })) {
+        post.send_key = null;
+        update(db, post.id, { send_key: null });
+      }
+      post.unsure = false;
       if (!post.send_key) {
         await gather({ db, secrets, mode, now, step, collectFn: deps.collect });
-        const choice = await choose({ db, secrets, rules, slot, now, extra, step, showFn: deps.show });
+        const choice = await choose({ db, secrets, rules, slot, now, extra, step, showFn: deps.show, noticesFn: deps.notices });
         const { topic } = choice;
         if (!topic && extra) {
           db.prepare('DELETE FROM posts WHERE id = ?').run(post.id);
@@ -218,13 +268,13 @@ async function attempt({ db, secrets, post, now, extra, deps }) {
         });
         update(db, post.id, {
           kind: topic.kind, topic: topic.topic, headline: topic.headline, reason: topic.reason,
-          category: topic.category, artist: topic.artist, items: topic.items,
+          category: topic.category, artist: topic.artist, items: topic.items, facts: toldOf(topic),
           main_text: post.main_text, reply_text: post.reply_text, link_ids: post.link_ids,
         });
         step.done('write', topic.headline);
       }
       step.start('post');
-      post.main_id = await send({ db, post, publisher, x, part: 'main', message: { text: post.main_text } });
+      post.main_id = await sendPart('main', { text: post.main_text });
       post.send_key = null;
       post.cost += publisher.price?.plain ?? 0;
       update(db, post.id, { main_id: post.main_id, send_key: null, cost: post.cost, posted_at: new Date().toISOString() });
@@ -234,8 +284,7 @@ async function attempt({ db, secrets, post, now, extra, deps }) {
 
     if (post.reply_text && !post.reply_id) {
       step.start('reply');
-      const message = { text: post.reply_text, replyTo: post.main_id, parent: post.main_text, ad: true };
-      post.reply_id = await send({ db, post, publisher, x, part: 'reply', message });
+      post.reply_id = await sendPart('reply', { text: post.reply_text, replyTo: post.main_id, parent: post.main_text, ad: true });
       post.cost += publisher.price?.withLink ?? 0;
       update(db, post.id, { reply_id: post.reply_id, send_key: null, cost: post.cost });
       if (mode === 'live') markUsed(db, post.link_ids, now);
@@ -259,11 +308,11 @@ async function attempt({ db, secrets, post, now, extra, deps }) {
 /**
  * account는 계정 번호. 결과: 'posted' | 'rested' | 'reply_failed' | 'failed' | 'busy' | 'nothing'
  * 연결 오류처럼 잠깐의 문제는 간격을 두고 다시 시도한다.
- * extra면 더 올릴 소식이 있을 때만 올리고, 없으면 흔적을 남기지 않는다.
+ * extra면 더 올릴 소식이 있을 때만 올리고, 없으면 흔적을 남기지 않는다. again은 지난번에도 똑같이 실패한 글인지
  */
 export async function runSlot({ db, secrets, account, slot, extra = false, now = () => new Date(), delays = RETRY_DELAYS, deps = {} }) {
   const all = {
-    publisher: connectX, collect, show: getShow, fill: fillFromCoupang, ...deps,
+    publisher: connectX, collect, show: getShow, notices: rereadNotices, fill: fillFromCoupang, ...deps,
   };
   const post = claim(db, getAccount(db, account), slot, now());
   if (!post) return { result: 'busy' };
@@ -278,7 +327,7 @@ export async function runSlot({ db, secrets, account, slot, extra = false, now =
       }
       const result = post.main_id ? 'reply_failed' : 'failed';
       update(db, post.id, { status: result, error: error.message });
-      return { result, id: post.id, error };
+      return { result, id: post.id, error, again: post.before === result };
     }
   }
 }

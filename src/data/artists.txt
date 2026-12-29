@@ -13,7 +13,7 @@ BTS | 방탄소년단
 SUGA | Agust D | 슈가
 BLACKPINK | 블랙핑크
 제니 | JENNIE
-리사 | =LISA
+리사 | =LISA | -리사 타니구치
 로제 | ROSÉ
 지수 | JISOO
 SEVENTEEN | 세븐틴
@@ -42,14 +42,14 @@ i-dle | (여자)아이들 | 여자아이들 | I-DLE
 민니 | MINNIE
 ITZY
 NMIXX | 엔믹스
-TOMORROW X TOGETHER | 투모로우바이투게더 | =TXT
+TOMORROW X TOGETHER | 투모로우바이투게더 | =TXT | =TXT MOA CON
 ENHYPEN | 엔하이픈
 ATEEZ | 에이티즈
 TREASURE | =TREASURE | 트레저
 THE BOYZ | 더보이즈
 MONSTA X | 몬스타엑스 | 몬스타 엑스
 원호 | WONHO
-EXO | 엑소
+EXO | 엑소 | =EXO PLANET
 EXO-KASE | 엑소 카세
 KAI | =KAI
 백현 | BAEKHYUN
@@ -61,7 +61,7 @@ KAI | =KAI
 LAY | =LAY | 레이 장이씽
 SHINee | 샤이니
 태민 | TAEMIN
-KEY | =KEY
+KEY | =KEY | -CHROMA KEY
 민호 | =MINHO
 온유 | ONEW
 SUPER JUNIOR | 슈퍼주니어
@@ -73,7 +73,7 @@ SUPER JUNIOR-83z
 소녀시대 | Girls' Generation
 태연 | TAEYEON
 효연 | HYOYEON
-유리 | =YURI
+유리 | =YURI | -유리 킴
 Red Velvet | 레드벨벳
 아이린 | =IRENE
 슬기 | SEULGI
@@ -229,7 +229,7 @@ WONDER ATTACK | 원더어택
 릴러말즈 | Leellamarz
 애쉬 아일랜드 | ASH ISLAND
 식케이 | Sik-K
-KC | =KC
+KC | =KC | -KC Bridge
 pH-1
 하온 | HAON
 비오 | BE'O
@@ -265,7 +265,7 @@ MC스나이퍼 | MC SNIPER
 윤미래 | YOONMIRAE
 산이 | =SAN E
 매드클라운 | MAD CLOWN
-제시 | =JESSI
+제시 | =JESSI | -제시 바레라 | -제시 골드
 비비 | =BIBI
 딘 | =DEAN
 크러쉬 | =CRUSH
@@ -324,7 +324,7 @@ amazarashi | 아마자라시
 쿠루리 | =QURULI | Quruli
 스피츠 | =SPITZ | スピッツ
 라르크 앙 시엘 | L'Arc~en~Ciel | L'Arc-en-Ciel
-X JAPAN | 엑스재팬
+X JAPAN | =X JAPAN | 엑스재팬
 LUNA SEA | 루나씨
 GLAY | =GLAY
 B'z
@@ -593,7 +593,7 @@ DK(디셈버) | DK (디셈버)
 델리스파이스 | DELI SPICE
 노브레인 | NO BRAIN
 크라잉넛 | CRYING NUT
-YB | =YB | 윤도현
+YB | =YB | 윤도현 | =YB REMASTERED | =YB MASTERED
 부활 | ^부활
 시나위 | ^시나위
 체리필터 | CHERRY FILTER

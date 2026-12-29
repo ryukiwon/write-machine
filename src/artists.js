@@ -15,6 +15,8 @@ const WITH_PLAYERS = /^\s*(?:(?:전국\s?투어|단독|연말|송년|신년|새�
 const BEFORE_SUBTITLE = /^[^:]*(콘서트|concert|투어|tour|공연|라이브|live|팬\s?미팅|팬\s?콘|fan\s?-?(meet|con)|쇼케이스|showcase)[^:]*(?=:)/i;
 // 뮤지컬, 연극, 클래식 가운데 무대에서 하는 공연이 아닌 것
 const NOT_ON_STAGE = /영상화|상영회|패키지|시즌권|어린이|가족극|가족\s?뮤지컬|캔들라이트|candlelight/i;
+// 이 말 뒤에 나오는 이름은 함께 나오는 손님이다. '크라잉넛 with 국카스텐'은 크라잉넛의 공연이다.
+export const GUESTS = /(?:^|\s)(?:with|feat\.?|ft\.?|게스트)\s/i;
 const CALLED_OFF = /(?<![가-힣])(?:(?:공연|일정|잠정)\s?)*(?:취소|연기)(?=[\s)\]]|$)/; // 연극 '생활연기'는 아니다.
 
 // 제목의 맨 앞(지역과 연도 다음), 또는 쉼표나 쌍점 바로 뒤
@@ -68,11 +70,12 @@ export function loadArtists(db) {
 
 /**
  * 제목에서 가장 길게 일치하는 아티스트를 찾는다. 'EXO-KASE'는 'EXO'보다 우선한다.
- * 행사 이름이 있으면 출연하는 가수보다 먼저 쓴다. blocked는 이름이 있지만 본인 공연이 아니라는 뜻이다.
+ * 행사 이름이 있으면 출연하는 가수보다, 주인공이 있으면 손님보다 먼저 쓴다. blocked는 이름이 있지만 본인 공연이 아니라는 뜻이다.
  */
 function search(text, artists) {
   const theirs = !NOT_THEIRS.test(text);
   const main = BEFORE_SUBTITLE.exec(text)?.[0] ?? text;
+  const guests = GUESTS.exec(text)?.index ?? Infinity;
   let best = null;
   let blocked = false;
   for (const artist of artists) {
@@ -82,13 +85,14 @@ function search(text, artists) {
       const hit = alias.find.exec(alias.exact ? main : text);
       if (!hit) continue;
       if (!theirs && !plays && !events && !WITH_PLAYERS.test(text.slice(hit.index + hit[0].length))) { blocked = true; continue; }
-      const length = hit[0].length + (events ? 100 : 0);
+      const length = hit[0].length + (events ? 200 : 0) + (hit.index < guests ? 100 : 0);
       if (!best || length > best.length) best = { artist, length };
     }
   }
   return { artist: best?.artist ?? null, blocked };
 }
 
+export const isCalledOff = (title) => CALLED_OFF.test(title.normalize('NFKC'));
 const isShow = (text) => !NOT_A_CONCERT.test(text) && !CALLED_OFF.test(text);
 
 export function matchArtist(title, artists) {

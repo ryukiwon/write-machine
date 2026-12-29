@@ -1,12 +1,13 @@
 // 대시보드의 화면 전환과 오늘, 기록, 상품 링크, 공연·티켓, 설정 화면
 import { openAccount, renderAccounts, stateTag } from './accounts.js';
+import { renderChecks } from './checks.js';
 import { renderPlan, showAccount } from './plan.js';
 import {
-  $, $$, DAY, accountOf, act, activeGenres, addDays, ask, avatar, call, copy, el, icon, kind, kstStamp, labelOf, liveNote, money, monthDay, onChange, onSubmit, outLink, paint, painted,
+  $, $$, DAY, SAMPLE, accountOf, act, activeGenres, addDays, ask, avatar, call, commas, copy, el, icon, kind, kstStamp, labelOf, liveNote, money, monthDay, onChange, onSubmit, outLink, paint, painted,
   person, picked, poll, press, pressed, range, segments, setTag, shortDay, state, svg, table, tag, thread, tight, tile, today, when,
 } from './ui.js';
 
-const VIEWS = ['today', 'plan', 'history', 'products', 'concerts', 'settings'];
+const VIEWS = ['today', 'plan', 'checks', 'history', 'products', 'concerts', 'settings'];
 const PAGE = 20;
 // 색으로 구별하는 장르는 여덟까지. 나머지는 회색이고, 차트에서는 하나로 묶는다.
 const PAINTED = ['idol', 'hiphop', 'jpop', 'trot', 'ballad', 'band', 'world', 'retro'];
@@ -79,7 +80,7 @@ function renderToday() {
   $('#next-note').textContent = next ? `${when(next.at)} · ${accountOf(next.account).name} · ${next.post.reason}` : '';
   $('#next-link').hidden = !next;
   paint('#next', [next, next && accountOf(next.account)], () => (next
-    ? [thread(next.post, accountOf(next.account), next.post.kind === 'text' ? null : undefined), next.post.sample && el('p', { className: 'hint' }, '아직 예시 공연이에요. KOPIS 키를 넣으면 실제 최신 일정으로 바뀌어요.')]
+    ? [thread(next.post, accountOf(next.account), next.post.kind === 'text' ? null : undefined), next.post.sample && el('p', { className: 'hint' }, SAMPLE)]
     : el('p', { className: 'empty' }, el('strong', {}, '다음에 올릴 글이 없어요'), '일정을 새로 받거나 설정에서 계정의 장르를 더 골라 주세요.')));
 
   renderStats();
@@ -99,7 +100,8 @@ async function retry(button, post) {
       title: onlyReply ? '빠진 댓글을 지금 달까요?' : 'X에 지금 올릴까요?',
       note: liveNote(account),
       yes: onlyReply ? '댓글 달기' : 'X에 올리기',
-      content: post.resume ? thread(post, account, null) : '올리기 직전에 가장 알맞은 공연을 골라요.',
+      content: post.resume ? thread(post, account, null)
+        : post.unsure ? '보내다 끊긴 글이라 X에 올라갔는지 먼저 확인해요. 올라가지 않았으면 지금 알맞은 공연을 새로 골라요.' : '올리기 직전에 가장 알맞은 공연을 골라요.',
     });
     if (!ok) return;
   }
@@ -151,7 +153,7 @@ function renderStats() {
   const perDay = (list, from, time) => days(from).map((day) => list.filter((item) => time(item).startsWith(day)).length);
 
   const cards = [
-    { tone: 'orange', mark: 'music', href: '#concerts/shows', label: '글로 쓸 수 있는 공연', value: `${shows}건`, note: `모은 공연 ${counts.shows}건 가운데`, trend: weeklyShows().map((w) => w.total), about: '앞으로 주마다 열리는 공연 수' },
+    { tone: 'orange', mark: 'music', href: '#concerts/shows', label: '글로 쓸 수 있는 공연', value: `${commas(shows)}건`, note: `모은 공연 ${commas(counts.shows)}건 가운데`, trend: weeklyShows().map((w) => w.total), about: '앞으로 주마다 열리는 공연 수' },
     { tone: 'teal', mark: 'ticket', href: '#concerts/openings', label: '예정된 티켓 오픈', value: `${opens.length}건`, note: openTimes.length ? `가장 빠른 오픈 ${when(openTimes[0])}` : '새로 나오면 먼저 알려요', trend: perDay(openTimes, 0, (time) => time), about: '앞으로 2주 동안 날마다 열리는 티켓 수' },
     { tone: 'blue', mark: 'send', href: '#history', label: '최근 2주 동안 만든 글', value: `${made.length}개`, note: `실제 게시 ${live}개, 시험 ${made.length - live}개`, trend: perDay(made, -13, (p) => p.at), about: '최근 2주 동안 날마다 만든 글 수' },
     { tone: 'amber', mark: 'bag', href: '#products', label: '최근 2주 동안 단 상품 댓글', value: `${replies.length}개`, note: counts.links ? `등록한 링크 ${counts.links}개` : '등록한 링크가 없어요', trend: perDay(replies, -13, (p) => p.at), about: '최근 2주 동안 날마다 단 상품 댓글 수' },
@@ -184,7 +186,7 @@ function renderTodo() {
     ['상품 링크 등록하기', counts.links > 0, '#products'],
     ['X 계정 연결하기', accounts.some((a) => a.x), '#settings/accounts'],
     ['실제 게시로 바꾸기', accounts.some((a) => a.mode === 'live'), '#settings/accounts'],
-    ['자동 게시 켜기', automation.on, '#settings/auto'],
+    ['자동 게시 켜기', automation.on || !automation.known, '#settings/auto'],
   ];
   const finished = todo.filter(([, ok]) => ok).length;
   $('#todo-card').hidden = finished === todo.length;
@@ -270,7 +272,7 @@ function renderSources() {
       el('strong', {}, name), el('small', {}, text),
       info?.note && el('small', {}, info.note),
       info?.ok === false && el('small', { className: 'bad' }, info.error)));
-    const shows = kopis?.at ? `공연 ${counts.shows}건 가운데 ${counts.matched}건을 글로 쓸 수 있어요.`
+    const shows = kopis?.at ? `공연 ${commas(counts.shows)}건 가운데 ${commas(counts.matched)}건을 글로 쓸 수 있어요.`
       : counts.samples ? `키를 넣기 전이라 예시 공연 ${counts.samples}건을 쓰고 있어요.` : '아직 받지 않았어요.';
     return [
       source('database', 'KOPIS', shows, kopis, !kopis?.at),
@@ -356,19 +358,22 @@ function renderProducts() {
 
 /* ---------- 공연·티켓 ---------- */
 
+/** 모으기는 했지만 글에 쓰지 않는 까닭 */
+const doubt = ({ doubt: why }) => why && el('small', {}, why === 'waiting' ? '확인이 필요해서 아직 글에 쓰지 않아요. ' : '대답한 대로 글에 쓰지 않아요. ', el('a', { href: '#checks' }, '확인 필요에서 보기'));
+
 function renderConcerts() {
   const { counts, categoryNames } = state;
   $('#concerts-sub').textContent = counts.samples
-    ? '지금은 예시 공연이에요. KOPIS 키를 넣으면 앞으로 다섯 달치 공연을 매일 새로 받아요.'
-    : `앞으로 다섯 달 안에 열리는 공연 ${counts.shows}건을 모았어요. 어린이 공연과 이미 시작한 뮤지컬·연극은 뺐어요.`;
+    ? '지금은 예시 공연이라 날짜가 실제와 달라요. KOPIS 키를 넣으면 앞으로 다섯 달치 공연을 매일 새로 받아요.'
+    : `앞으로 다섯 달 안에 열리는 공연 ${commas(counts.shows)}건을 모았어요. 어린이 공연과 이미 시작한 뮤지컬·연극은 뺐어요.`;
 
   const words = query.trim().toLowerCase();
   const found = (...fields) => !words || fields.some((field) => field?.toLowerCase().includes(words));
   const none = (title, help) => (words ? [el('strong', {}, `‘${query.trim()}’에 맞는 공연이 없어요`), '다른 이름이나 공연장으로 찾아 보세요.'] : [el('strong', {}, title), help]);
 
   const shows = picked(state.shows);
-  $('#nav-shows').textContent = shows.length || '';
-  $('#count-shows').textContent = shows.length;
+  $('#nav-shows').textContent = shows.length ? commas(shows.length) : '';
+  $('#count-shows').textContent = commas(shows.length);
   const inGenre = (c) => shows.filter((s) => s.category === c).length;
   const filters = [['all', '전체', shows.length], ...activeGenres().map((c) => [c, categoryNames[c], inGenre(c)]).filter(([, , n]) => n)];
   if (!filters.some(([id]) => id === showCategory)) showCategory = 'all';
@@ -378,10 +383,10 @@ function renderConcerts() {
     table(['날짜', '이름', '공연', '장르'], visible.slice(0, showLimit).map((s) => [
       tight(range(s.start_date, s.end_date)),
       el('td', {}, person(s.artist, s.category)),
-      el('td', {}, s.title, el('small', {}, s.rank ? `${s.venue} · 예매 ${s.rank}위` : s.venue)),
+      el('td', {}, s.title, el('small', {}, s.rank ? `${s.venue} · 예매 ${s.rank}위` : s.venue), doubt(s)),
       tight(kind(s.category)),
     ]), none('글로 쓸 수 있는 공연이 없어요', '일정을 새로 받거나 설정에서 계정의 장르를 더 골라 주세요.')),
-    visible.length > showLimit && el('div', { className: 'more' }, press(`${visible.length - showLimit}건 더 보기`, () => { showLimit = Infinity; renderConcerts(); })),
+    visible.length > showLimit && el('div', { className: 'more' }, press(`${commas(visible.length - showLimit)}건 더 보기`, () => { showLimit = Infinity; renderConcerts(); })),
   ]);
 
   const known = picked(state.openings);
@@ -389,7 +394,7 @@ function renderConcerts() {
   const openings = ($('#openings-all').checked ? state.openings : known).filter((o) => found(o.artist, o.title, o.venue));
   paint('#openings', [openings, words, today()], () => table(['여는 때', '공연', '예매처', '장르'], openings.map((o) => [
     tight(when(o.open_at), o.presale_at && el('small', {}, `${o.presale_name ?? '선예매'} ${when(o.presale_at)}`)),
-    el('td', {}, o.url ? outLink(o.url, o.title) : o.title, (o.show_when || o.venue) && el('small', {}, [o.show_when, o.venue].filter(Boolean).join(' '))),
+    el('td', {}, o.url ? outLink(o.url, o.title) : o.title, (o.show_when || o.venue) && el('small', {}, [o.show_when, o.venue].filter(Boolean).join(' ')), doubt(o)),
     tight(o.site),
     tight(o.manual ? press('지우기', (button) => act(button, 'openings/remove', { id: o.id }, '지웠어요.'), { className: 'quiet', ariaLabel: `${o.title} 지우기` }) : kind(o.category) || ''),
   ]), none('예정된 티켓 오픈이 없어요', '고른 장르의 티켓이 열리기 전날과 당일에 알림 글이 먼저 나가요.')));
@@ -454,7 +459,7 @@ function renderSidebar() {
   paint('#me', [active.length, live, automation, next, today()], () => [
     el('span', { className: 'avatar', 'aria-hidden': 'true' }, icon('user')),
     el('div', {}, el('strong', {}, `계정 ${active.length}개`),
-      el('small', {}, `${live ? `실제 게시 ${live}개` : '모두 시험 모드'} · ${!automation.on ? '자동 게시 꺼짐' : next ? `다음 ${when(next)}` : '예정 없음'}`)),
+      el('small', {}, `${live ? `실제 게시 ${live}개` : '모두 시험 모드'} · ${!automation.known ? '확인하는 중' : !automation.on ? '자동 게시 꺼짐' : next ? `다음 ${when(next)}` : '예정 없음'}`)),
   ]);
 }
 
@@ -462,6 +467,7 @@ onChange(() => {
   renderSidebar();
   renderToday();
   renderPlan();
+  renderChecks();
   renderHistory();
   renderProducts();
   renderConcerts();

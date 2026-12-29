@@ -1,12 +1,15 @@
 // 무엇을 올릴지 고른다. 곧 열리는 티켓이 먼저고, 공연은 날짜가 가까운 이름부터 하나씩 알린다.
 // 하나씩으로는 늦는 공연이 생기면 여럿을 한 글에 모으고, 새로 알릴 것이 없으면 곧 하는 공연을 한 번 더 알리거나 쉰다.
+// 달이 바뀔 무렵에는 그 달의 내한 공연을 한 번 모아서 알린다.
 import { readFileSync } from 'node:fs';
 import { classify, loadArtists } from './artists.js';
+import { findDoubts, loadAnswers } from './checks.js';
 import { WriteError, clip, composeMain, whatFits } from './compose.js';
 import { getSettings } from './db.js';
-import { GENRES } from './genres.js';
+import { datesIn } from './facts.js';
+import { FROM_ABROAD, GENRES } from './genres.js';
 import { loadHidden, loadPins } from './pins.js';
-import { squeeze } from './text.js';
+import { letters, squeeze } from './text.js';
 import { addDays, daysBetween, fromKst, kst, monthDay, shortDay, stamp, weekday } from './time.js';
 
 const OPEN_LEAD_MINUTES = 20; // 이보다 빨리 열리는 티켓은 알려도 늦다.
@@ -18,6 +21,9 @@ const NEAR_DAYS = 8; // 이 안으로 다가온 공연은 한 번 더 알린다.
 const REST_DAYS = 5; // 같은 이름을 다시 알릴 때까지 띄우는 날
 const SMALL_DAYS = 14; // 작은 공연 모음에 싣는 앞날
 const TIP_REST_DAYS = 60;
+const MONTH_LEAD_DAYS = 7; // 그 달의 내한 공연 모음은 이만큼 앞서부터,
+const MONTH_LATE_DAYS = 3; // 그 달이 시작하고 이만큼 지날 때까지만 올린다.
+const MONTH_LEAST = 5; // 이보다 적으면 하나씩 알리는 것으로 충분하다.
 const TOP_RANK = 10;
 const BIG_VENUE = /올림픽공원|KSPO|고척|인스파이어|잠실|월드컵|종합운동장|체육관|킨텍스|벡스코|엑스코|코엑스|대전컨벤션센터|김대중컨벤션센터|컨벤시아|라이브 아레나|KBS아레나|세종대극장|평화의전당|오페라극장|오페라하우스|해오름극장|샤롯데씨어터|블루스퀘어|드림씨어터|디큐브|LG SIGNATURE/;
 const RANKS = {
@@ -57,12 +63,18 @@ function rankName(row, field, artists) {
 
 /**
  * 글을 고르는 데 쓰는 자료를 계정마다 모은다. accounts는 계정마다의 규칙(accounts.js의 rulesOf)이고, 그 순서대로 돌려준다.
+ * 의심스러워서 사람의 확인을 기다리는 공연과 티켓(checks.js)은 뺀다.
  * 관람 준비 글(tips)은 여러 계정이 같은 글을 올리지 않도록 함께 센다.
  */
 export function readTopicData(db, accounts) {
   const artists = loadArtists(db);
-  const shows = db.prepare('SELECT * FROM shows WHERE artist IS NOT NULL ORDER BY start_date, title').all().map((row) => ({ ...row, booking: JSON.parse(row.booking) }));
-  const openings = db.prepare('SELECT * FROM openings WHERE artist IS NOT NULL ORDER BY open_at').all();
+  const known = new Map(artists.map((a) => [a.name, a]));
+  const all = {
+    shows: db.prepare('SELECT * FROM shows WHERE artist IS NOT NULL ORDER BY start_date, title').all().map((row) => ({ ...row, booking: JSON.parse(row.booking) })),
+    openings: db.prepare('SELECT * FROM openings WHERE artist IS NOT NULL ORDER BY open_at').all(),
+  };
+  const { stopped } = findDoubts({ ...all, known, answers: loadAnswers(db) });
+  const [shows, openings] = [all.shows, all.openings].map((rows) => rows.filter(({ id }) => !stopped.has(id)));
   // 보낸 표시(send_key)가 남은 글은 올라갔을 수도 있으니 올린 글로 친다.
   const posts = db.prepare(`SELECT account, mode, kind, artist, category, items, COALESCE(posted_at, created_at) sent_at FROM posts
     WHERE topic IS NOT NULL AND (main_id IS NOT NULL OR send_key IS NOT NULL) ORDER BY sent_at`).all()
@@ -70,7 +82,7 @@ export function readTopicData(db, accounts) {
   const tips = Object.fromEntries(['test', 'live'].map((mode) => [mode, new Map(posts.filter((p) => p.mode === mode && p.kind === 'tip').map((p) => [p.items[0], p.date]))]));
   const shared = {
     ranks: getSettings(db).ranks,
-    known: new Map(artists.map((a) => [a.name, a])),
+    known,
     hidden: new Set(loadHidden(db).flatMap((h) => h.items)),
     rankName: (row, field) => rankName(row, field, artists),
   };
@@ -122,23 +134,14 @@ function nextTurn(times, taken, at) {
 
 /** '프랑스 국립 오케스트라'와 '프랑스 국립 오케스트라 내한'처럼 한쪽이 다른 쪽에 들어 있어도 같은 이름으로 본다. */
 function sameName(a, b) {
-  const [short, long] = [a, b].map((name) => name.replace(/[\s<>()[\]:·,.'"-]/g, '').toLowerCase()).sort((x, y) => x.length - y.length);
+  const [short, long] = [a, b].map(letters).sort((x, y) => x.length - y.length);
   return short === long || (short.length >= 3 && long.includes(short));
-}
-
-/** '12.5(토)–3.14(일)' → [1205, 1514]. 해를 넘기면 끝에 열두 달을 더한다. */
-function spanOf(showWhen) {
-  const m = /^(\d+)\.(\d+)\([^)]*\)(?:–(?:(\d+)\.)?(\d+)\()?/.exec(showWhen ?? '');
-  if (!m) return null;
-  const start = Number(m[1]) * 100 + Number(m[2]);
-  const end = m[4] ? Number(m[3] ?? m[1]) * 100 + Number(m[4]) : start;
-  return [start, end < start ? end + 1200 : end];
 }
 
 /** 공연 날짜가 겹치는지. 한쪽은 이번에 여는 회차만, 다른 쪽은 공연 기간 전체를 적기도 한다. 모르면 겹치는 것으로 본다. */
 function sameDays(a, b) {
-  const [x, y] = [spanOf(a), spanOf(b)];
-  return !x || !y || [-1200, 0, 1200].some((year) => x[0] <= y[1] + year && y[0] + year <= x[1]);
+  const x = datesIn(a, 2001);
+  return !x || !datesIn(b, 2001) || [2000, 2001, 2002].map((year) => datesIn(b, year)).some((y) => x[0] <= y[1] && y[0] <= x[1]);
 }
 
 /** 여러 곳에서 알린 같은 티켓을 하나로 묶는다. 두 번 알리지 않고, 살 수 있는 곳을 함께 적기 위해서다. */
@@ -171,7 +174,7 @@ function openEvents({ now, today, openings }, wanted) {
     const [{ at }] = times;
     const shown = times.filter((t) => t.at.slice(0, 10) <= addDays(at.slice(0, 10), 3));
     events.push({
-      keys: shown.flatMap(({ mark }) => o.ids.map((id) => `${id}${mark}`)), times: shown,
+      id: o.id, keys: shown.flatMap(({ mark }) => o.ids.map((id) => `${id}${mark}`)), times: shown,
       sites: o.sites, title: o.title, showWhen: o.show_when, venue: o.venue, artist: o.artist, category: o.category, dayWord: dayWord(today, at.slice(0, 10)),
     });
   }
@@ -195,6 +198,19 @@ function reminders({ shows, known, told, kept, named, today }, all = false) {
     return left >= 1 && told.has(s.id) && !kept.has(s.id) && !kept.has(`again:${s.id}`) && standsAlone(s, known)
       && (all || (left <= NEAR_DAYS && !told.has(`again:${s.id}`) && daysBetween(named.get(s.artist), today) >= REST_DAYS));
   })).map((s) => ({ kind: 'again', items: [`again:${s.id}`] }));
+}
+
+/** 그 달에 내한하는 이름마다 처음 여는 공연. more는 그 뒤로도 공연이 더 있는지 */
+const visitors = ({ shows, today }, month) => [...Map.groupBy(
+  shows.filter((s) => FROM_ABROAD.includes(s.category) && s.start_date.startsWith(month) && s.start_date > today), (s) => s.artist,
+).values()].map(([first, ...others]) => ({ ...first, more: others.length > 0 }));
+
+/** 달이 바뀔 무렵 한 번, 그 달의 내한 공연 모음. 여기에 실은 공연도 나중에 하나씩 따로 알린다. */
+function monthChoices(about) {
+  const month = addDays(about.today, MONTH_LEAD_DAYS).slice(0, 7);
+  const item = `month:${month}`;
+  if (daysBetween(`${month}-01`, about.today) > MONTH_LATE_DAYS || !about.isNew(item) || visitors(about, month).length < MONTH_LEAST) return [];
+  return [{ kind: 'month', items: [item] }];
 }
 
 /** 따로 글을 쓰지 않는 작은 공연을 장르마다 모은다. 오래 쉰 장르부터 */
@@ -240,6 +256,7 @@ function* choices(about, extra) {
   const open = extra && tickets.length <= left ? tickets.map((e) => openChoice([e])) : tickets.length ? [openChoice(tickets.slice(0, PER_OPEN))] : [];
   const openFirst = extra || urgent || !late(1);
   if (openFirst) yield* open;
+  if (!extra && !late(1)) yield* monthChoices(about);
   if (!extra && names.length > 1 && late(1)) yield showChoice('list', names.map(([first]) => first).slice(0, PER_LIST));
   yield* names.map((shows) => showChoice('show', shows.slice(0, PER_TOUR)));
   if (!openFirst) yield* open;
@@ -311,6 +328,22 @@ const MAKE = {
 
   list: (about, items) => listTopic(about, items, (shows) => `날짜가 가까운 공연 ${shows.length}건 모음`),
   small: (about, items) => listTopic(about, items, (shows) => `작은 공연 ${shows.length}건 모음`),
+
+  /** 다 못 실으면 예매 순위가 높거나 공연장이 큰 공연부터 싣고, 나머지는 수만 적는다. J-POP만 맡은 계정이면 제목에도 그렇게 적는다. */
+  month(about, [item]) {
+    const month = item.split(':')[1];
+    const mine = about.rules.categories.filter((c) => FROM_ABROAD.includes(c));
+    const name = mine.length === 1 ? GENRES[mine[0]].list : '내한 공연';
+    const all = byImportance(visitors(about, month));
+    for (let count = all.length; count > 1; count -= 1) {
+      const shows = all.slice(0, count).sort((a, b) => a.start_date.localeCompare(b.start_date));
+      const categories = unique(shows.map((s) => s.category));
+      const topic = { shows, rest: all.length - count, headline: `${Number(month.slice(5))}월 ${name} ${all.length}팀`, tag: tagsOf(categories) };
+      if (whatFits({ kind: 'month', ...topic }).length < count) continue;
+      return { ...topic, items: [item], category: categories.length === 1 ? categories[0] : null, reason: '한 달에 한 번 · 내한 공연 모음' };
+    }
+    return null;
+  },
 
   /** 콘서트는 순위에 든 공연 가운데 이 계정이 맡은 장르의 것만 싣는다. 나머지 분야는 이미 시작한 공연까지 싣는다. */
   rank({ rules, shows, ranks, rankName: nameOf, today }, [item]) {

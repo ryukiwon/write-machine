@@ -33,9 +33,9 @@ async function setup(t, { live = true, links = true } = {}) {
   }
   if (links) addLink(db, { name: '콘서트 망원경', url: 'https://link.coupang.com/a/two' });
   const publisher = () => createX(KEYS, { ...x.token, until: Date.now() + 3600000 }, { base: x.base });
-  const deps = { publisher, show: async () => { throw new Error('부르면 안 됨'); }, collect: async () => {} };
+  const deps = { publisher, show: async () => { throw new Error('부르면 안 됨'); }, collect: async () => {}, notices: async () => {} };
   const run = (over = {}) => runSlot({ db, secrets: KEYS, account, slot: SLOT, now: () => NOW, delays: [1, 1], ...over, deps: { ...deps, ...over.deps } });
-  return { db, x, account, run };
+  return { db, x, account, run, publisher };
 }
 
 test('글을 올리고 그 글에 광고 표시가 된 댓글을 단다', async (t) => {
@@ -87,6 +87,21 @@ test('올라가지 않은 채 끊기면 다시 보낸다', async (t) => {
   assert.equal(x.posts.length, 2);
 });
 
+test('지난번에 보내다 끊긴 글은 올라갔는지부터 확인하고, 올라가지 않았으면 그날에 맞게 새로 써서 올린다', async (t) => {
+  for (const [broken, sent] of [['saved-then-drop', true], ['drop', false]]) {
+    const { db, x, run } = await setup(t);
+    x.plan = [broken];
+    assert.equal((await run({ delays: [] })).result, 'failed');
+    const before = post(db).main_text;
+    assert.match(before, / D-10\n/);
+    assert.equal((await run({ secrets: {}, now: () => new Date(NOW.getTime() + 86400000) })).result, 'posted');
+    assert.equal(x.posts.length, 2);
+    assert.equal(x.posts[1].reply.in_reply_to_tweet_id, x.posts[0].id);
+    if (sent) assert.equal(x.posts[0].text, before);
+    else assert.equal(x.posts[0].text, before.replace(' D-10', ' D-9'), '하루 지난 말을 그대로 보내지 않는다');
+  }
+});
+
 test('X 연결이 풀렸으면 그 계정의 연결을 끊고, 다시 연결할 때까지 X를 부르지 않는다', async (t) => {
   const { db, x, account, run } = await setup(t);
   const publisher = () => createX(KEYS, { access: '끝난 토큰', refresh: '끝난 토큰', until: 0 }, { base: x.base });
@@ -105,6 +120,22 @@ test('시험 모드에서는 X에 아무것도 보내지 않는다', async (t) =
   assert.equal(x.requests.length, 0);
   assert.equal(post(db).mode, 'test');
   assert.ok(post(db).main_text && post(db).reply_text);
+});
+
+test('시험 모드로 바꾸면 못 단 댓글도, 올라갔는지 모르는 글도 이어서 보내지 않는다', async (t) => {
+  for (const plan of [['ok', 'drop'], ['drop']]) {
+    const { db, x, account, run, publisher } = await setup(t);
+    x.plan = plan;
+    await run({ delays: [] });
+    saveAccount(db, account, { mode: 'test', startedAt: '2026-12-29 07:00' });
+    const asked = x.requests.length;
+    const through = () => liveThrough(db, { from: '2026-12-29', to: '2026-12-29', off: (time) => time < '2026-12-29 13:00', only: account, deps: { publisher } });
+    assert.deepEqual(await through(), []);
+    assert.equal(x.requests.length, asked);
+    saveAccount(db, account, { mode: 'live' });
+    await through();
+    assert.equal(x.posts.length, 2, '다시 실제로 올리게 하면 이어서 올린다');
+  }
 });
 
 test('실제로 올릴 때는 예시 공연을 쓰지 않는다', async (t) => {
@@ -195,10 +226,10 @@ test('실패한 글을 챙기는 시각은 같은 날 안에서만 잡고, 더 �
 
 const AUTO = { id: 1, mode: 'test', x: null, resting: false, times: ['12:00'], startedAt: '2026-12-01 00:00', extra: false, makeUp: true, dailyMax: 5 };
 /** 1번 계정이 올렸거나 실패한 글을 적어 둔다. */
-function record(db, slot, { status = 'posted', mode = 'test', sentAt = slot } = {}) {
+function record(db, slot, { status = 'posted', mode = 'test', sentAt = slot, key = null } = {}) {
   const time = at(sentAt).toISOString();
-  db.prepare('INSERT INTO posts (account, slot, mode, status, main_id, created_at, updated_at, posted_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?)')
-    .run(slot, mode, status, status === 'failed' ? null : 'id', time, time, status === 'failed' ? null : time);
+  db.prepare('INSERT INTO posts (account, slot, mode, status, main_id, send_key, created_at, updated_at, posted_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(slot, mode, status, status === 'failed' ? null : 'id', key, time, time, status === 'failed' ? null : time);
 }
 
 test('정해진 시각이 아닌 글은 낮에만, 하루 최대 개수와 앞뒤 글과의 사이를 지켜서 올린다', () => {
@@ -252,6 +283,20 @@ test('지금 할 일은 정해진 시각의 글, 못 올린 글, 새 소식 순�
   assert.equal(work('16:00', { extra: true }), 'extra 2026-12-29 16:00');
   record(db, '2026-12-29 16:00', { status: 'failed' });
   assert.equal(work('17:00', { extra: true }), 'extra 2026-12-29 16:00', '실패한 글이 시간마다 늘지 않게 그 자리를 다시 쓴다');
+});
+
+test('보내다 끊겨서 올라갔는지 모르는 글은 정해진 시각의 글이 아니어도, 날이 바뀌어도 먼저 확인한다', (t) => {
+  const db = tempDb(t);
+  const work = (time, more) => { const found = nextWork(db, { ...AUTO, mode: 'live', x: ACCOUNT, startedAt: '2026-12-28 07:00', ...more }, at(`2026-12-29 ${time}`)); return found && `${found.why} ${found.slot}`; };
+  record(db, '2026-12-28 21:00', { status: 'failed', mode: 'live', key: 'main-1-1' });
+  assert.equal(work('09:00'), 'extra 2026-12-28 21:00');
+  assert.equal(work('09:00', { makeUp: false }), 'extra 2026-12-28 21:00');
+  assert.equal(work('09:00', { mode: 'test' }), 'missed 2026-12-28 12:00', '시험 모드에서는 실제로 보내던 글을 건드리지 않는다');
+  record(db, '2026-12-29 12:00', { status: 'failed', mode: 'live', key: 'main-2-1' });
+  assert.equal(work('12:00'), 'time 2026-12-29 12:00');
+  assert.equal(work('13:00', { mode: 'test' }), 'missed 2026-12-28 12:00');
+  record(db, '2026-12-28 12:00', { status: 'rested' });
+  assert.equal(work('13:00', { mode: 'test' }), null);
 });
 
 const posts = (db) => db.prepare('SELECT account, slot, kind, topic, items, main_text, posted_at FROM posts ORDER BY posted_at, account').all();
@@ -325,14 +370,18 @@ test('인터넷이 끊겼으면 첫 계정만 기다려 보고, 나머지는 다
   assert.equal(asked, 4 + 7);
 });
 
-test('공연 일정을 받지 못했어도 계정마다 다시 받지 않고, 전에 받은 것으로 올린다', async (t) => {
+test('공연 일정을 받지 못했으면 전에 받은 것으로 올리고, 받을 때까지 깨어날 때마다 한 번씩 다시 받는다', async (t) => {
   const db = tempDb(t);
   loadSamples(db, NOW);
   db.exec("UPDATE accounts SET started_at = '2026-12-29 07:00'");
   const asked = [];
-  const collect = async ({ now }) => { asked.push(stamp(now).slice(11)); saveSettings(db, { collect: { kopis: { ok: false, error: 'KOPIS에 연결하지 못했어요.', failedAt: now.toISOString() } } }); };
+  const collect = async ({ now }) => {
+    const time = stamp(now).slice(11);
+    asked.push(time);
+    saveSettings(db, { collect: { kopis: time < '15:00' ? { ok: false, error: 'KOPIS에 연결하지 못했어요.', failedAt: now.toISOString() } : { ok: true, at: now.toISOString() } } });
+  };
   const done = await liveThrough(db, { from: '2026-12-29', to: '2026-12-29', deps: { collect } });
-  assert.deepEqual(asked, ['12:00', '18:00']);
+  assert.deepEqual(asked, ['12:00', '13:00', '14:00', '15:00', '18:00']);
   assert.deepEqual(done.filter((line) => line.endsWith('posted')).length, 10);
 });
 

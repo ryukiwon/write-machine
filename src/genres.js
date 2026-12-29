@@ -3,7 +3,7 @@ import { squeeze } from './text.js';
 
 /**
  * 화면에는 적힌 순서대로 나온다. 앞의 여덟은 public/style.css에 제 색이 있고 나머지는 회색이다.
- * list: 한 달 모음 글의 제목. tag: 모음 글의 해시태그.
+ * list: 모음 글의 제목. tag: 모음 글의 해시태그.
  * goods: 아티스트 전용 상품을 찾을 때 이름 뒤에 붙이는 말. 없으면 공용 상품만 쓴다.
  * plays: 연주가 본업이라 제목에 '오케스트라'나 '트리뷰트'가 있어도 본인 공연인 장르.
  * events: 가수가 아니라 행사 이름으로 찾는 장르. 제목에 출연 가수가 함께 있어도 행사 이름을 쓴다.
@@ -26,6 +26,9 @@ export const GENRES = {
   subculture: { name: '서브컬처', list: '서브컬처 공연', events: true },
 };
 
+/** 한국에 온 해외 가수를 다루는 장르. 재즈와 클래식은 국내 연주자가 함께하는 공연이 많아서 넣지 않는다. */
+export const FROM_ABROAD = ['jpop', 'world'];
+
 export const CATEGORIES = Object.fromEntries(Object.entries(GENRES).map(([id, { name }]) => [id, name]));
 
 const VISIT = /내한/;
@@ -43,7 +46,7 @@ const WORDS = [
   ['retro', /[78]0[89]0|[쎄세]시봉|추억의\s?(?:가요|콘서트)/],
 ];
 
-const LEAD = /^(?:(?:제?\s?\d+\s?회|20\d{2}년?|\d{2}['’])\s+)+/;
+const LEAD = /^(?:(?:제?\s?\d+\s?회|20\d{2}년?|\d{2}['’]|.*\spresents)\s+)+/i;
 const TAIL = /\s*(?:(?:단독|전국\s?투어|정기|기념|연말|송년|신년|새해|앙코르|앵콜|내한)\s*)*(?:공연|콘서트|연주회|투어|concert|tour|live)(?:\s+in\s+.+)?$/i;
 const COUNT = /\s*(?:vol\.?\s?\d.*|(?:\d+|첫|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s?번째)$/i;
 const JUST_A_KIND = /^(?:재즈|힙합|트로트|트롯|클래식|뮤직)?\s?(?:콘서트|공연|페스티벌|페스타|음악회|연주회)$/;

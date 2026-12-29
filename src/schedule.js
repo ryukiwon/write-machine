@@ -1,8 +1,7 @@
 // 매일 정해진 시각의 실행은 Windows 작업 스케줄러가 맡는다. 대시보드를 닫아 두어도 글이 올라간다.
-import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { powershell, quote } from './powershell.js';
 import { addDays, fromKst, kst, stamp } from './time.js';
 
 const TASK_NAME = 'WriteMachine';
@@ -12,26 +11,29 @@ const CHECK_AFTER_HOURS = [1, 3];
 const OPEN_HOURS = [9, 22]; // 정해진 시각이 아닌 글은 이 사이에만 올린다.
 const MAKE_UP_DAYS = 7;
 const LATE_MINUTES = 5; // 앞 글을 올리는 데 걸린 몇 분은 사이 시간에서 봐준다.
-const run = promisify(execFile);
 
 // 아래에서 rules는 계정 하나의 규칙(accounts.js의 rulesOf)이다. 알릴 소식이 없어서 쉰 시각(rested)도 끝난 것으로 본다.
 
+/** 시험 모드로 바꾼 계정에서는, 전에 실제로 올렸거나 올라갔을 수 있는 글을 이어서 올리지 않는다. 앞에 계정의 지금 모드를 넣는다. */
+const LEFT_ALONE = "(? = 'test' AND mode = 'live' AND (main_id IS NOT NULL OR send_key IS NOT NULL))";
+
 /** 오늘 이미 지난 게시 시각 가운데 가장 최근 것. 아직 안 올렸을 때만 돌려준다. */
-export function dueSlot(db, { id, times, startedAt }, now = new Date()) {
+export function dueSlot(db, { id, mode, times, startedAt }, now = new Date()) {
   const { date, time } = kst(now);
   const passed = [...times].sort().filter((t) => t <= time).at(-1);
   if (!passed) return null;
   const slot = `${date} ${passed}`;
   if (startedAt && slot <= startedAt) return null;
-  const done = db.prepare("SELECT 1 FROM posts WHERE account = ? AND slot = ? AND status IN ('posted', 'rested')").get(id, slot);
+  const done = db.prepare(`SELECT 1 FROM posts WHERE account = ? AND slot = ? AND (status IN ('posted', 'rested') OR ${LEFT_ALONE})`).get(id, slot, mode);
   return done ? null : slot;
 }
 
 /** 지난 7일 동안 못 올린 정해진 시각. 실패를 되풀이하는 글 하나에 막히지 않게, 오래 손대지 않은 것부터 */
-export function missedSlots(db, { id, times, startedAt }, now = new Date()) {
+export function missedSlots(db, { id, mode, times, startedAt }, now = new Date()) {
   if (!startedAt) return [];
   const { date, time } = kst(now);
-  const rows = new Map(db.prepare('SELECT slot, status, updated_at FROM posts WHERE account = ? AND slot > ?').all(id, addDays(date, -MAKE_UP_DAYS)).map((r) => [r.slot, r]));
+  const rows = new Map(db.prepare(`SELECT slot, CASE WHEN ${LEFT_ALONE} THEN 'left' ELSE status END status, updated_at FROM posts WHERE account = ? AND slot > ?`)
+    .all(mode, id, addDays(date, -MAKE_UP_DAYS)).map((r) => [r.slot, r]));
   const tried = (slot) => rows.get(slot)?.updated_at ?? '';
   return Array.from({ length: MAKE_UP_DAYS + 1 }, (_, i) => addDays(date, i - MAKE_UP_DAYS))
     .flatMap((day) => [...times].sort().map((t) => `${day} ${t}`))
@@ -63,6 +65,10 @@ export function hasRoom({ times, dailyMax }, sent, now, { spread = false } = {})
 const sentTimes = (db, { id, mode }) => db.prepare(`SELECT COALESCE(posted_at, created_at) at FROM posts
   WHERE account = ? AND mode = ? AND (main_id IS NOT NULL OR send_key IS NOT NULL) ORDER BY at DESC LIMIT 50`).all(id, mode).map(({ at }) => stamp(new Date(at)));
 
+/** 보내다 끊겨서 올라갔는지 모르는 글. 정해진 시각의 글이 아니어도, 며칠이 지났어도 올라갔는지 확인한다. */
+const unsureSlot = (db, { id, mode }, now) => db.prepare(`SELECT slot FROM posts
+  WHERE account = ? AND mode = ? AND status = 'failed' AND send_key IS NOT NULL AND slot > ? ORDER BY updated_at`).get(id, mode, addDays(kst(now).date, -MAKE_UP_DAYS))?.slot;
+
 /** 이 계정이 지금 올릴 차례인 글. 정해진 시각(time), 못 올린 글(missed), 더 올리는 글(extra) 순서로 본다. 없으면 null */
 export function nextWork(db, rules, now = new Date()) {
   if (rules.resting) return null;
@@ -70,16 +76,18 @@ export function nextWork(db, rules, now = new Date()) {
   if (due) return { slot: due, why: 'time' };
   if (rules.mode === 'live' && !rules.x) return null; // 연결이 풀린 채로 시간마다 두드리지 않는다.
   const sent = sentTimes(db, rules);
-  const [missed] = rules.makeUp ? missedSlots(db, rules, now) : [];
-  if (missed && hasRoom(rules, sent, now)) return { slot: missed, why: 'missed' };
+  if (hasRoom(rules, sent, now)) {
+    const unsure = unsureSlot(db, rules, now);
+    if (unsure) return { slot: unsure, why: rules.times.includes(unsure.slice(11)) ? 'missed' : 'extra' };
+    const [missed] = rules.makeUp ? missedSlots(db, rules, now) : [];
+    if (missed) return { slot: missed, why: 'missed' };
+  }
   if (!rules.extra || !hasRoom(rules, sent, now, { spread: true })) return null;
   // 오늘 더 올리다 실패한 글이 있으면 그 글부터 다시 올린다.
-  const failed = db.prepare("SELECT slot FROM posts WHERE account = ? AND status = 'failed' AND slot > ? AND length(slot) = 16 ORDER BY slot").all(rules.id, kst(now).date)
+  const failed = db.prepare("SELECT slot FROM posts WHERE account = ? AND mode = ? AND status = 'failed' AND slot > ? AND length(slot) = 16 ORDER BY slot").all(rules.id, rules.mode, kst(now).date)
     .find(({ slot }) => !rules.times.includes(slot.slice(11)));
   return { slot: failed?.slot ?? stamp(now), why: 'extra' };
 }
-
-const quote = (text) => `'${text.replaceAll("'", "''")}'`;
 
 /**
  * 정해진 시각 말고 프로그램을 깨워 볼 시각. times는 모든 계정의 게시 시각이다. 게시 시각에서 1시간, 3시간 뒤에 실패한 글을 챙긴다. 자정을 넘기면 다른 날 글이 되므로 뺀다.
@@ -100,13 +108,6 @@ function taskScript(times, { wake = true, node = process.execPath, root = fileUR
     `$triggers = @(${times.map((t) => `(New-ScheduledTaskTrigger -Daily -At ${quote(t)})`).join(', ')})`,
     `$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable${wake ? ' -WakeToRun' : ''} -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 1)`,
   ].join('\n');
-}
-
-async function powershell(script) {
-  const full = `$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n${script}`;
-  const encoded = Buffer.from(full, 'utf16le').toString('base64');
-  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { windowsHide: true, timeout: 60000 });
-  return stdout.trim();
 }
 
 const register = (name, times, wake, about) => `${taskScript(times, { wake })}
