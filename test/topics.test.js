@@ -147,7 +147,7 @@ test('오늘내일 열리는 티켓은 다음 글까지 기다리면 늦을 때 
   const data = dataOf({ openings, shows });
   const first = pickTopic(data, NOW);
   assert.deepEqual([first.kind, first.items, first.reason], ['open', ['m1'], '티켓 오픈 당일']);
-  assert.match(write(first, '2026-12-28', false), /^🎫 오늘 티켓 오픈\n\n12\.28\(월\) 20:00 \(멜론티켓\)\nIVE 티켓\n공연 1\.29\(금\) KSPO DOME\n/);
+  assert.match(write(first, '2026-12-28', false), /^🎫 오늘, IVE 공연 티켓 오픈\n\n12\.28\(월\) 20:00 \(멜론티켓\)\nIVE 티켓\n공연 1\.29\(금\) KSPO DOME\n/);
   assert.equal(pickTopic({ ...data, history: [told(first, '2026-12-28 09:00')] }, NOW).kind, 'show');
   assert.equal(pickTopic(data, fromKst('2026-12-28 19:50')).kind, 'show', '십 분 뒤에 열리는 티켓은 알려도 늦다');
   assert.equal(pickTopic(dataOf({ openings: [opening('m3', 'IVE', '2026-12-29 20:00')], shows }), NOW).kind, 'show', '내일 알려도 되는 티켓보다 내일이면 늦는 공연이 먼저다');
@@ -182,7 +182,7 @@ test('여러 곳에서 알린 같은 티켓은 한 번만 알리고 살 수 있�
   const data = dataOf({ openings: openings.slice(0, 2) });
   const first = pickTopic(data, NOW);
   assert.deepEqual(first.items, ['y:pre', 's:pre', 'y', 's']);
-  assert.match(write(first, '2026-12-28', false), /^🎫 오늘 티켓 오픈\n\n12\.28\(월\) 14:00 유료회원 선예매\n12\.29\(화\) 14:00 일반예매 \(YES24, 예술의전당\)\n프랑스 국립 오케스트라 티켓\n공연 3\.20\(토\) 예술의전당 콘서트홀\n/);
+  assert.match(write(first, '2026-12-28', false), /^🎫 오늘, 프랑스 국립 오케스트라 공연 티켓 오픈\n\n12\.28\(월\) 14:00 유료회원 선예매\n12\.29\(화\) 14:00 일반예매 \(YES24, 예술의전당\)\n프랑스 국립 오케스트라 티켓\n공연 3\.20\(토\) 예술의전당 콘서트홀\n/);
   assert.equal(pickTopic({ ...data, history: [told(first, '2026-12-28 09:00')] }, NOW, { extra: true }), null, '한쪽에서만 알린 것으로 남지 않는다');
   const lastLines = (more) => write(pickTopic(dataOf({ openings: [row('b', '부산콘서트홀', '김선욱', more)] }), NOW), '2026-12-28', false).split('\n').slice(3, 5).join('/');
   assert.equal(lastLines({ venue: '부산콘서트홀', show_when: '1.9(토)' }), '김선욱 티켓/공연 1.9(토) 부산콘서트홀');
@@ -226,6 +226,18 @@ test('새 소식이 없는 날에는 예매 순위와 관람 준비 글을 번�
   const rank = pickTopic({ ...base, ranks: ranks('2026-12-28') }, NOW);
   assert.match(write(rank, '2026-12-28', false), /^🏆 최근 한 주 뮤지컬 예매 순위\n\n1위 이영지 · 3\.13–3\.14 서울\n2위 아이브 · 3\.13 서울\n[\s\S]*\n자료 KOPIS · 12\.21–12\.27 발권 기준\n전체 관객 수와 다를 수 있어요\n#뮤지컬$/);
   assert.notEqual(pickTopic({ ...base, ranks: { musical: { ...ranks('2026-12-28').musical, to: '2026-12-20' } } }, NOW).kind, 'rank', '한 주 넘게 묵은 순위는 쓰지 않는다');
+});
+
+test('새 소식이 없는 날에는 소개를 확인해 둔 가수의 노래도 권하고, 곧 하는 공연이 있으면 함께 적는다', () => {
+  const known = new Map([['IVE', 'idol'], ['aespa', 'idol'], ['TWICE', 'idol'], ['성시경', 'ballad'], ['소개 없는 가수', 'idol']].map(([name, category]) => [name, { name, names: [name], category }]));
+  const shows = [showOf('aespa', 'idol', 'aespa 콘서트', { start_date: '2027-01-30', end_date: '2027-01-31', venue: 'KSPO DOME' })];
+  const history = [told({ kind: 'show', artist: 'aespa', items: [shows[0].id] }, '2026-12-20 12:00'), told({ kind: 'tip', artist: null, items: ['tip:seat'] }, '2026-12-27 12:00')];
+  const data = { ...dataOf({ categories: ['idol'], shows, history }), known };
+  const first = pickTopic(data, NOW);
+  assert.match(write(first, '2026-12-28'), /^🎧 오늘은 aespa 노래 어때요\?\n\n.+요\.\n\n(?:· .+\n){3}\n다음 공연 1\.30\(토\)–31\(일\) 서울 KSPO DOME\n\n앨범과 준비물 링크는 댓글에 있어요 \(광고\)\n자료 KOPIS\n#콘서트일정$/);
+  assert.deepEqual(toldOf(first).map(({ id, facts }) => [id, facts]), [[shows[0].id, { 날짜: '1.30(토)–31(일)', 장소: 'KSPO DOME' }]], '적어 둔 날짜가 바뀌면 바로잡을 수 있게 남긴다');
+  const songs = days(data, 20).filter(([, topic]) => topic?.kind === 'songs').map(([, topic]) => topic.artist);
+  assert.deepEqual([songs[0], songs.toSorted()], ['aespa', ['IVE', 'TWICE', 'aespa']], '맡은 장르의 가수를 한 번씩만');
 });
 
 test('콘서트 순위 글에는 이 계정이 맡은 장르의 공연만 싣는다', () => {

@@ -1,19 +1,27 @@
+// 공연 일정과 티켓 소식을 받아 둔다. KOPIS는 공식 API라서 낮에 세 시간마다 받고,
+// 예매처와 공연장의 공지와 뉴스는 그쪽에 부담을 주지 않게 아침과 저녁에 한 번씩만 읽는다.
 import { readFileSync } from 'node:fs';
 import { classify, loadArtists } from './artists.js';
+import { loadCancels, noteBack, noteGone, takeNews } from './cancel.js';
+import { siteName } from './compose.js';
 import { getSettings, saveSettings, transaction } from './db.js';
 import { changesOf, showFacts } from './facts.js';
 import { CATEGORIES } from './genres.js';
 import { RemoteError, wait } from './http.js';
 import * as kopisApi from './sources/kopis.js';
-import { SITES } from './sources/sites.js';
-import { addDays, daysBetween, hoursSince, kst, stamp } from './time.js';
+import { PLACES } from './sources/sites.js';
+import { addDays, daysBetween, fromKst, hoursSince, kst, stamp } from './time.js';
 import { standsAlone } from './topics.js';
 
 const HORIZON_DAYS = 150;
 const DETAIL_LIMIT = 200;
 const GIVE_UP_AFTER = 3;
-const SITE_EVERY_HOURS = 10; // 예매처와 공연장의 공지는 하루 두 번쯤이면 충분하다.
+const SHOWS_EVERY_HOURS = 2.5; // 새 소식은 3시간쯤마다 올라가므로, 올리기 전에 새로 받게 한다.
+const PLACE_TIMES = ['09:00', '18:00']; // 예매처와 공연장의 공지, 뉴스를 읽는 때
+const AGAIN_HOURS = 0.5; // 방금 받지 못했으면 계정마다 또 두드리지 않는다.
 const KEEP_CHANGE_DAYS = 60;
+const KEEP_CANCEL_DAYS = 180;
+const KEEP_SEEN = 300; // 다시 보지 않으려고 적어 두는 기사와 공지의 주소
 const KEEP_NOTICE_DAYS = 35; // 이미 열린 티켓도 적어 두어야 같은 공지를 다시 열어 보지 않는다.
 const TOP_COUNT = 10;
 
@@ -63,8 +71,35 @@ export function saveDetail(db, show, now) {
       Number(Boolean(show.visit)), Number(Boolean(show.festival)), show.cast ?? '', show.organizer ?? '', show.registered ?? null, iso(now), show.id);
 }
 
-/** 글로 알렸고 아직 시작하지 않은 공연. 목록에서 빠져도 KOPIS에 하나씩 물어보기 전에는 지우지 않는다. */
-const toldShows = (db, now) => new Set(db.prepare(`SELECT DISTINCT json_extract(told.value, '$.id') id
+/* ---------- 받을 때가 됐는지 ---------- */
+
+/** 예매처와 공연장, 뉴스를 마지막으로 읽었어야 하는 때 */
+function placeTime(now) {
+  const { date, time } = kst(now);
+  const passed = PLACE_TIMES.findLast((at) => at <= time);
+  return fromKst(passed ? `${date} ${passed}` : `${addDays(date, -1)} ${PLACE_TIMES.at(-1)}`);
+}
+
+/** 한 곳(last는 지난번의 결과)을 읽을 때인지. 열리지 않는 곳도 다음 때까지 다시 두드리지 않는다. 이쪽 인터넷이 끊겼던 것이면 곧 다시 읽는다. */
+function isDue(last, now) {
+  if (!last) return true;
+  if (last.offline) return hoursSince(last.failedAt, now) >= AGAIN_HOURS;
+  return new Date(last.ok ? last.at : last.failedAt) < placeTime(now);
+}
+
+/** 지금 새로 받을 것이 있는지. shows는 KOPIS의 공연 일정, places는 예매처와 공연장의 공지와 뉴스 */
+export function whatIsDue(db, now) {
+  const { collect: last, sitesOff } = getSettings(db);
+  return {
+    shows: hoursSince(last.kopis?.at, now) >= SHOWS_EVERY_HOURS && hoursSince(last.kopis?.failedAt, now) >= AGAIN_HOURS,
+    places: Object.keys(PLACES).some((id) => !sitesOff.includes(id) && isDue(last[id], now)),
+  };
+}
+
+/* ---------- KOPIS ---------- */
+
+/** 글로 알렸고 아직 시작하지 않은 공연. 목록에서 빠져도 정말 내려갔는지 확인하고, 댓글로 알릴 때까지 지우지 않는다. */
+export const toldShows = (db, now) => new Set(db.prepare(`SELECT DISTINCT json_extract(told.value, '$.id') id
   FROM posts, json_each(posts.facts) told WHERE json_extract(told.value, '$.until') > ?`).all(stamp(now)).map(({ id }) => id));
 
 /** 자세한 정보를 새로 받을 때인지. 모르는 공연은 한 번만 받아서 내한, 축제 표시로 장르를 가린다. */
@@ -75,8 +110,11 @@ function needsDetail({ artist, organizer, start_date: start, checked_at: checked
   return hoursSince(checked, now) > (left <= 7 ? 12 : left <= 30 ? 72 : 168);
 }
 
-/** 한 분야의 앞으로 다섯 달 일정과 예매 순위. 뮤지컬, 연극, 클래식은 어린이 공연과 이미 시작한 공연을 뺀다. */
-async function listField({ key, field, today, api }) {
+/**
+ * 한 분야의 앞으로 다섯 달 일정과 예매 순위. 뮤지컬, 연극, 클래식은 어린이 공연과 이미 시작한 공연을 뺀다.
+ * edited는 since부터 KOPIS에서 고친 공연의 id. 목록에는 시각이 없어서, 고친 공연은 자세한 정보를 다시 받아야 안다.
+ */
+async function listField({ key, field, today, since, api }) {
   // 해외 공연은 지역이 비어 있다. 취소돼도 늦게 고쳐지고, 상품이 닿기도 어려워서 뺀다.
   const rows = (await api.listShows(key, field, today, HORIZON_DAYS)).filter((r) => !r.openRun && r.end >= today && r.area);
   // 다섯 달 동안 공연이 하나도 없을 수는 없다. 이때 그대로 믿으면 모아 둔 일정이 모두 지워진다.
@@ -84,17 +122,22 @@ async function listField({ key, field, today, api }) {
   const top = await api.listRanks(key, field, today);
   const ranks = new Map(top.map((r) => [r.id, r.rank]));
   const ranked = rows.map((r) => ({ ...r, rank: ranks.get(r.id) }));
-  if (field === 'music') return { top, rows: ranked };
+  const edited = since ? (await api.listShows(key, field, today, HORIZON_DAYS, { after: since })).map((r) => r.id) : [];
+  if (field === 'music') return { top, edited, rows: ranked };
   const kids = new Set((await api.listShows(key, field, today, HORIZON_DAYS, { kids: true })).map((r) => r.id));
-  return { top, rows: ranked.filter((r) => r.start >= today && !kids.has(r.id) && !/어린이/.test(r.venue)) };
+  return { top, edited, rows: ranked.filter((r) => r.start >= today && !kids.has(r.id) && !/어린이/.test(r.venue)) };
 }
 
 async function collectKopis({ db, key, now, api }) {
   const { date: today } = kst(now);
+  const { at: last } = getSettings(db).collect.kopis ?? {};
+  const since = last && kst(new Date(last)).date;
+  const edited = new Set();
   const artists = loadArtists(db);
   const old = new Map(db.prepare('SELECT * FROM shows').all().map((s) => [s.id, s]));
   const told = toldShows(db, now);
-  const lost = []; // 이미 알렸는데 목록에서 빠진 공연
+  const gone = new Map(loadCancels(db).filter(({ how }) => how === 'gone').map((c) => [c.item, Boolean(c.sure)])); // 내려간 것을 이미 확인했으면 true
+  const lost = new Set(); // 이미 알렸는데 목록에서 빠진 공연
   const drop = db.prepare('DELETE FROM shows WHERE id = ?');
   // 날짜가 바뀌었으면 시각과 장소도 바뀌었을 수 있어서 자세한 정보를 다시 받는다.
   const put = db.prepare(`INSERT INTO shows (id, title, start_date, end_date, venue, area, artist, category, field, rank, ranked, sample, listed_at)
@@ -107,8 +150,9 @@ async function collectKopis({ db, key, now, api }) {
   for (const field of Object.keys(kopisApi.FIELDS)) {
     let rows;
     try {
-      const listed = await listField({ key, field, today, api });
+      const listed = await listField({ key, field, today, since, api });
       rows = listed.rows;
+      for (const id of listed.edited) edited.add(id);
       saveSettings(db, { ranks: { ...getSettings(db).ranks, [field]: { from: addDays(today, -7), to: addDays(today, -1), rows: listed.top.slice(0, TOP_COUNT) } } });
     } catch (error) {
       // 콘서트가 아닌 분야가 안 받아지면 그 분야만 전에 받은 일정을 그대로 두고 계속한다. KOPIS가 요청을 막고 있으면 더 묻지 않는다.
@@ -123,10 +167,11 @@ async function collectKopis({ db, key, now, api }) {
         if (!found && field !== 'music') continue; // 영상 상영처럼 다루지 않는 것
         noteChanges(db, old.get(r.id), { title: r.title, start_date: r.start, end_date: r.end }, now);
         put.run(r.id, r.title, r.start, r.end, r.venue, r.area, found?.name ?? null, found?.category ?? null, field, r.rank ?? null, Number(Boolean(r.rank)), iso(now));
+        if (gone.delete(r.id)) noteBack(db, r.id);
       }
       for (const { id } of db.prepare('SELECT id FROM shows WHERE field = ? AND listed_at <> ?').all(field, iso(now))) {
-        if (told.has(id)) lost.push(id);
-        else drop.run(id);
+        if (!told.has(id)) drop.run(id);
+        else if (!gone.get(id)) lost.add(id);
       }
     });
   }
@@ -134,16 +179,20 @@ async function collectKopis({ db, key, now, api }) {
   // 모음 글에만 싣는 공연은 목록에 있는 날짜와 장소면 된다.
   const known = new Set(artists.map((a) => a.name));
   const due = db.prepare('SELECT id, artist, organizer, field, ranked, start_date, checked_at FROM shows ORDER BY artist IS NULL, start_date').all()
-    .filter((s) => lost.includes(s.id) || (standsAlone(s, known) && needsDetail(s, today, now)))
-    .sort((a, b) => lost.includes(b.id) - lost.includes(a.id));
+    .filter((s) => lost.has(s.id) || (!gone.get(s.id) && standsAlone(s, known) && (needsDetail(s, today, now) || (s.artist && edited.has(s.id)))));
+  const urgency = ({ id }) => (lost.has(id) ? 2 : Number(edited.has(id)));
+  due.sort((a, b) => urgency(b) - urgency(a));
   let failed = 0;
   for (const { id, artist } of due.slice(0, DETAIL_LIMIT)) {
     try {
       const detail = await api.getShow(key, id);
       failed = 0;
-      if (detail) saveDetail(db, detail, now);
+      if (detail) {
+        saveDetail(db, detail, now);
+        if (gone.has(id)) noteBack(db, id);
+        if (!artist) mark(db, 'shows', id, classify(detail, artists));
+      } else if (lost.has(id)) noteGone(db, old.get(id), now);
       else drop.run(id);
-      if (detail && !artist) mark(db, 'shows', id, classify(detail, artists));
     } catch (error) {
       // 하나가 안 받아진 것은 다음에 다시 받는다. 잇따라 안 되면 KOPIS에 문제가 있는 것이니 멈추고 알린다.
       failed += 1;
@@ -155,11 +204,27 @@ async function collectKopis({ db, key, now, api }) {
   return { count, matched, ...(missed.length && { note: `${missed.join(', ')} 일정은 이번에 받지 못해서 전에 받은 것을 써요.` }) };
 }
 
+/* ---------- 예매처와 공연장, 뉴스 ---------- */
+
 /** 이미 열어 본 공지인지. 여는 시각이 목록에 없는 곳은 아직 안 열린 티켓만 바뀌었는지 다시 본다. */
 function alreadyRead(old, row, clock) {
   if (!old || !old.title.startsWith(row.title.replace(/\.\.$/, ''))) return false;
   if (!row.openAt) return old.open_at < clock;
   return [old.open_at, old.presale_at].includes(row.openAt) && (row.presaleAt === undefined || row.presaleAt === old.presale_at);
+}
+
+/** 기사와 공지(list) 가운데 우리가 다루는 공연의 취소와 연기를 적어 둔다. 찾은 공연 수를 돌려준다. */
+async function hear(db, list, now, read) {
+  const seen = new Set(getSettings(db).newsSeen);
+  const found = await takeNews(db, list, now, { seen, read });
+  saveSettings(db, { newsSeen: [...seen].slice(-KEEP_SEEN) });
+  return found;
+}
+
+async function collectNews({ db, now, read: { listNews, readNews, pause } }) {
+  const { rows, missed } = await listNews();
+  const found = await hear(db, rows, now, async (news) => { await wait(pause); return readNews(news); });
+  return { count: rows.length, found, ...(missed.length && { note: `${missed.join(', ')} 기사는 이번에 읽지 못했어요.` }) };
 }
 
 /** 잠깐 안 받아진 것은 조금 뒤에 한 번 더 받아 본다. */
@@ -177,11 +242,12 @@ async function twice(work, pause) {
  * 티켓 오픈 공지 한 곳. 다루는 장르의 공연만 공지를 열어 공연 날짜와 장소까지 읽는다.
  * again은 지난번에 열리지 않은 공지의 id. 이번에도 안 열린 것은 결과에 담아서 다음 수집 때 다시 본다.
  */
-async function collectSite({ db, now, site: { name, read, whole }, again = [] }) {
+async function collectSite({ db, now, name, read, whole, again = [] }) {
   const artists = loadArtists(db);
   const recent = addDays(kst(now).date, -3); // 선예매만 열리고 일반예매가 며칠 뒤인 공지도 있다.
   const pause = read.pause ?? 500;
-  const rows = (await twice(() => read.listOpenings(), pause)).filter((row) => !row.openAt || row.openAt >= recent);
+  const listed = await twice(() => read.listOpenings(), pause);
+  const rows = listed.filter((row) => !row.call && (!row.openAt || row.openAt >= recent));
   const known = new Map(db.prepare('SELECT * FROM openings WHERE site = ? AND manual = 0').all(name).map((o) => [o.id, o]));
   const put = db.prepare(`INSERT INTO openings
     (id, site, title, open_at, presale_name, presale_at, show_when, venue, url, artist, category, field, manual, listed_at)
@@ -226,6 +292,7 @@ async function collectSite({ db, now, site: { name, read, whole }, again = [] })
       opening.showWhen ?? null, opening.venue ?? null, row.url, found?.name ?? null, found?.category ?? null, row.field ?? 'music', iso(now));
   }
   if (whole) db.prepare('DELETE FROM openings WHERE manual = 0 AND site = ? AND listed_at <> ?').run(name, iso(now));
+  await hear(db, listed.filter((row) => row.call).map((row) => ({ ...row, source: `${siteName(name)} 공지` })), now);
   const note = [
     shut.length && `공지 ${shut.length}건이 열리지 않아서 다음에 다시 봐요.`,
     blank && `공지 ${blank}건은 티켓이 언제 열리는지 읽지 못했어요.`,
@@ -233,37 +300,44 @@ async function collectSite({ db, now, site: { name, read, whole }, again = [] })
   return { count: rows.length, matched, ...(shut.length && { again: shut }), ...(note && { note }) };
 }
 
-/** 올리기 직전에 한 곳의 티켓 소식을 다시 읽는다. again은 꼭 다시 열어 볼 공지의 id */
-export async function rereadNotices({ db, now, name, again, sites = SITES }) {
-  const site = Object.values(sites).find((s) => s.name === name);
-  if (site) await collectSite({ db, now, site, again });
-}
+/* ---------- 한꺼번에 ---------- */
 
-/** 한 곳이 실패해도 다른 곳은 계속 수집한다. 결과는 대시보드에 그대로 보인다. */
-export async function collect({ db, secrets, now = new Date(), kopis = kopisApi, sites = SITES }) {
+/**
+ * 공연 일정(shows가 false면 뺀다)과, 읽을 때가 된 예매처와 공연장, 뉴스를 받는다.
+ * 한 곳이 실패해도 다른 곳은 계속 받는다. 결과는 대시보드에 그대로 보인다.
+ */
+export async function collect({ db, secrets, now = new Date(), shows = true, kopis = kopisApi, sites = PLACES }) {
   const settings = getSettings(db);
+  const failed = [];
+  let online = false; // 한 곳이라도 답했으면 이쪽 인터넷은 이어져 있다.
   const part = async (name, work) => {
     const before = settings.collect[name] ?? {};
     try {
       rememberStatus(db, { [name]: { ok: true, at: iso(now), ...(await work()) } });
+      online = true;
     } catch (error) {
-      rememberStatus(db, { [name]: { ...before, ok: false, error: error.message, failedAt: iso(now) } });
+      online ||= Boolean(error.status || error.code) || error.name !== 'RemoteError';
+      failed.push(name);
+      rememberStatus(db, { [name]: { ...before, ok: false, error: error.message, failedAt: iso(now), offline: false } });
     }
   };
 
-  if (secrets.kopisKey) {
+  if (shows && secrets.kopisKey) {
     await part('kopis', () => collectKopis({ db, key: secrets.kopisKey, now, api: kopis }));
-  } else if (!db.prepare('SELECT 1 FROM shows WHERE sample = 0 LIMIT 1').get()) {
+  } else if (shows && !db.prepare('SELECT 1 FROM shows WHERE sample = 0 LIMIT 1').get()) {
     loadSamples(db, now);
   }
 
-  for (const [key, site] of Object.entries(sites)) {
-    const { at, again } = settings.collect[key] ?? {};
-    if (settings.sitesOff.includes(key) || (!again && hoursSince(at, now) < SITE_EVERY_HOURS)) continue;
-    await part(key, () => collectSite({ db, now, site, again }));
+  for (const [id, { name, read, whole }] of Object.entries(sites)) {
+    if (settings.sitesOff.includes(id) || !isDue(settings.collect[id], now)) continue;
+    await part(id, () => (read.listNews ? collectNews({ db, now, read }) : collectSite({ db, now, name, read, whole, again: settings.collect[id]?.again })));
   }
+  if (!online) for (const name of failed) rememberStatus(db, { [name]: { ...getSettings(db).collect[name], offline: true } });
+
+  const before = (days) => iso(new Date(now.getTime() - days * 24 * 3600000));
   db.prepare('DELETE FROM openings WHERE open_at < ?').run(addDays(kst(now).date, -KEEP_NOTICE_DAYS));
-  db.prepare('DELETE FROM changes WHERE at < ?').run(iso(new Date(now.getTime() - KEEP_CHANGE_DAYS * 24 * 3600000)));
+  db.prepare('DELETE FROM changes WHERE at < ?').run(before(KEEP_CHANGE_DAYS));
+  db.prepare('DELETE FROM cancels WHERE at < ?').run(before(KEEP_CANCEL_DAYS));
   return getSettings(db).collect;
 }
 

@@ -1,15 +1,17 @@
 // X 공식 API(v2)로 글을 올린다.
 // 로그인은 OAuth 2.0(PKCE)이다. 계정마다 X 화면에서 앱을 승인하면 토큰을 받고, 토큰은 두 시간마다 새것으로 바꾼다.
 import { createHash, randomBytes } from 'node:crypto';
-import { RemoteError, request } from '../http.js';
+import { readFileSync } from 'node:fs';
+import { RemoteError, request, wait } from '../http.js';
 import { decodeEntities } from '../text.js';
 
-/** 게시 한 건의 요금(달러). 링크가 들어간 글은 13배 비싸다. */
-export const PRICE = { plain: 0.015, withLink: 0.2 };
+/** 게시 한 건의 요금(달러). 링크가 들어간 글은 13배 비싸고, 그림은 설명을 다는 데만 요금이 붙는다. */
+export const PRICE = { plain: 0.015, withLink: 0.2, picture: 0.005 };
 
 const API = 'https://api.x.com';
-const SCOPES = 'tweet.read tweet.write users.read offline.access';
+const SCOPES = 'tweet.read tweet.write users.read media offline.access';
 const RENEW_BEFORE = 60000;
+const LET_SAVE = 3000; // 다른 실행이 방금 받은 토큰을 적을 틈
 
 /**
  * 사람이 X에서 앱을 승인하는 화면의 주소. 승인하면 back으로 돌아온다.
@@ -62,15 +64,29 @@ function explain(status, body) {
   return fail(`X가 거절했어요: ${detail}`);
 }
 
-/** token은 이 계정의 { access, refresh, until }. 바꿀 때마다 save를 부른다. 전에 쓰던 refresh는 다시 쓸 수 없어서 바로 저장해야 한다. */
-export function createX(app, token, { save = () => {}, base = API, now = Date.now } = {}) {
+/**
+ * token은 이 계정의 { access, refresh, until }. 바꿀 때마다 save를 부른다. 전에 쓰던 refresh는 다시 쓸 수 없어서 바로 저장해야 한다.
+ * saved는 지금 저장돼 있는 토큰을 읽는 함수. 자동 실행과 대시보드가 겹치면 그사이 다른 쪽이 토큰을 바꿨을 수 있다.
+ */
+export function createX(app, token, { save = () => {}, saved = () => null, base = API, now = Date.now, letSave = LET_SAVE } = {}) {
   let current = token;
 
+  /** 다른 실행이 새로 받아 둔 토큰이 있으면 그것을 쓴다. 이미 쓴 refresh로 또 물으면 X가 연결이 풀린 것처럼 거절한다. */
+  function takeSaved() {
+    const other = saved();
+    if (!other?.refresh || other.refresh === current?.refresh) return false;
+    current = other;
+    return true;
+  }
+
   async function renew() {
+    if (takeSaved() && current.until - now() >= RENEW_BEFORE) return;
     if (!current?.refresh) throw new RemoteError('X 계정 연결이 풀렸어요. 설정에서 이 계정을 다시 연결해 주세요.', { unsent: true, reconnect: true });
     try {
       current = await askToken(app, { grant_type: 'refresh_token', refresh_token: current.refresh }, { base, now });
     } catch (error) {
+      if (error.reconnect) await wait(letSave);
+      if (error.reconnect && takeSaved()) return;
       error.unsent = true; // 글을 보내기 전에 멈췄다.
       throw error;
     }
@@ -94,6 +110,25 @@ export function createX(app, token, { save = () => {}, base = API, now = Date.no
     return JSON.parse(answer.body);
   }
 
+  async function upload({ file, alt }) {
+    const { data } = await call('POST', '/2/media/upload', { json: { media: readFileSync(file).toString('base64'), media_category: 'tweet_image' } });
+    await call('POST', '/2/media/metadata', { json: { id: data.id, metadata: { alt_text: { text: alt } } } });
+    return data.id;
+  }
+
+  /** 그림을 먼저 올리고 번호를 받는다. 한 번 더 해 봐도 안 되면 picture.skip으로 알리고 글만 올리게 null을 돌려준다. */
+  async function attach(picture, again = true) {
+    try {
+      return await upload(picture);
+    } catch (error) {
+      error.unsent = true; // 글은 아직 보내지 않았다.
+      if (error.reconnect) throw error;
+      if (error.retry && again) return attach(picture, false);
+      picture.skip(error.message);
+      return null;
+    }
+  }
+
   return {
     price: PRICE,
 
@@ -102,8 +137,11 @@ export function createX(app, token, { save = () => {}, base = API, now = Date.no
       return { id: data.id, username: data.username, name: data.name };
     },
 
-    async post({ text, replyTo, ad = false, key }) {
+    /** picture는 함께 올릴 그림 { file, alt, skip } */
+    async post({ text, replyTo, ad = false, key, picture = null }) {
       const json = { text };
+      const media = picture && await attach(picture);
+      if (media) json.media = { media_ids: [media] };
       if (replyTo) json.reply = { in_reply_to_tweet_id: replyTo };
       if (ad) json.paid_partnership = true;
       const { data } = await call('POST', '/2/tweets', { json, key });
@@ -113,11 +151,12 @@ export function createX(app, token, { save = () => {}, base = API, now = Date.no
     /** 전송 도중 연결이 끊겼을 때, 글이 실제로 올라갔는지 내 최근 글에서 확인한다. */
     async findSent({ account, text, replyTo }) {
       const { data = [] } = await call('GET', `/2/users/${account.id}/tweets`, {
-        params: { max_results: 5, 'tweet.fields': 'referenced_tweets' },
+        params: { max_results: 20, 'tweet.fields': 'referenced_tweets' },
       });
-      const same = (t) => decodeEntities(t.text).normalize('NFC').trim() === text.normalize('NFC').trim();
+      // X는 주소를 짧은 것으로 바꾸고, 그림이 붙은 글에는 그림 주소를 덧붙여 돌려준다. 그래서 주소는 빼고 견준다.
+      const plain = (said) => said.replace(/https?:\/\/\S+/g, '').normalize('NFC').replace(/\s+/g, ' ').trim();
       const repliesTo = (t) => t.referenced_tweets?.some((r) => r.type === 'replied_to' && r.id === replyTo);
-      return data.find(replyTo ? repliesTo : same)?.id ?? null;
+      return data.find((t) => plain(decodeEntities(t.text)) === plain(text) && (!replyTo || repliesTo(t)))?.id ?? null;
     },
   };
 }

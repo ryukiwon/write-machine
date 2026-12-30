@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { join } from 'node:path';
 import test from 'node:test';
 import { loadArtists } from '../src/artists.js';
 import { getSettings } from '../src/db.js';
+import { quote } from '../src/powershell.js';
 import { addLink, checkCoupang, fillFromCoupang, platformOf, toMyLink } from '../src/products.js';
-import { filledGroups, loadSecrets, saveSecrets, saveXToken } from '../src/secrets.js';
+import { filledGroups, loadSecrets, saveSecrets, saveThreadsToken, saveXToken } from '../src/secrets.js';
 import { coupangAuth, coupangLink, searchCoupang } from '../src/shops/coupang.js';
 import { createToss, myAddress } from '../src/shops/toss.js';
 import { fakeApi, tempDb, tempDir } from './helpers.js';
@@ -174,12 +178,24 @@ test('이 PC의 인터넷 주소를 알아내고, 엉뚱한 답은 믿지 않는
   await assert.rejects(myAddress(api.base), /알아내지 못했어요/);
 });
 
-test('X 토큰은 계정마다 따로 두고, 다른 키를 저장해도 지워지지 않는다', (t) => {
+test('X와 Threads 토큰은 계정마다 따로 두고, 다른 키를 저장해도 지워지지 않는다', (t) => {
   const dir = tempDir(t);
   saveSecrets({ xClientId: 'client', 엉뚱한이름: '값' }, dir);
   for (const id of [1, 2]) saveXToken(id, { access: `a${id}` }, dir);
+  saveThreadsToken(1, { access: 't1' }, dir);
   saveSecrets({ kopisKey: ' k ', xTokens: '덮어쓰기' }, dir);
   saveXToken(1, null, dir);
-  assert.deepEqual(loadSecrets(dir), { xClientId: 'client', kopisKey: 'k', xTokens: { 2: { access: 'a2' } } });
-  assert.deepEqual(filledGroups(loadSecrets(dir)), { kopis: true, x: true, coupang: false, toss: false });
+  assert.deepEqual(loadSecrets(dir), { xClientId: 'client', kopisKey: 'k', xTokens: { 2: { access: 'a2' } }, threadsTokens: { 1: { access: 't1' } } });
+  assert.deepEqual(filledGroups(loadSecrets(dir)), { kopis: true, x: true, coupang: false, toss: false, threads: false, storage: false });
+});
+
+test('다른 프로그램이 키 파일을 잠깐 잡고 있으면, 놓을 때까지 기다렸다가 저장한다', { skip: process.platform !== 'win32' }, async (t) => {
+  const dir = tempDir(t);
+  saveXToken(1, { access: 'a1' }, dir);
+  const hold = `$file = [IO.File]::Open(${quote(join(dir, 'secrets.json'))}, 'Open', 'Read', 'Read'); 'held'; Start-Sleep -Milliseconds 400; $file.Close()`;
+  const holder = spawn('powershell.exe', ['-NoProfile', '-Command', hold]);
+  await once(holder.stdout, 'data');
+  saveXToken(2, { access: 'a2' }, dir);
+  assert.deepEqual(loadSecrets(dir).xTokens, { 1: { access: 'a1' }, 2: { access: 'a2' } });
+  await once(holder, 'exit');
 });

@@ -3,12 +3,14 @@
 // 달이 바뀔 무렵에는 그 달의 내한 공연을 한 번 모아서 알린다.
 import { readFileSync } from 'node:fs';
 import { classify, loadArtists } from './artists.js';
+import { loadCancels } from './cancel.js';
 import { findDoubts, loadAnswers } from './checks.js';
 import { WriteError, clip, composeMain, whatFits } from './compose.js';
-import { getSettings } from './db.js';
+import { SENT, getSettings } from './db.js';
 import { datesIn } from './facts.js';
 import { FROM_ABROAD, GENRES } from './genres.js';
 import { loadHidden, loadPins } from './pins.js';
+import { introOf } from './remarks.js';
 import { letters, squeeze } from './text.js';
 import { addDays, daysBetween, fromKst, kst, monthDay, shortDay, stamp, weekday } from './time.js';
 
@@ -21,6 +23,8 @@ const NEAR_DAYS = 8; // 이 안으로 다가온 공연은 한 번 더 알린다.
 const REST_DAYS = 5; // 같은 이름을 다시 알릴 때까지 띄우는 날
 const SMALL_DAYS = 14; // 작은 공연 모음에 싣는 앞날
 const TIP_REST_DAYS = 60;
+const SONG_REST_DAYS = 90; // 같은 가수의 노래를 다시 권할 때까지 띄우는 날
+const SONGS = 3; // 노래 추천 글에 적는 곡
 const MONTH_LEAD_DAYS = 7; // 그 달의 내한 공연 모음은 이만큼 앞서부터,
 const MONTH_LATE_DAYS = 3; // 그 달이 시작하고 이만큼 지날 때까지만 올린다.
 const MONTH_LEAST = 5; // 이보다 적으면 하나씩 알리는 것으로 충분하다.
@@ -35,7 +39,7 @@ const RANKS = {
 /** 장르의 예매 순위가 KOPIS의 어느 분야에 있는지 */
 const fieldOf = (category) => (category in RANKS ? category : 'music');
 const TIPS = JSON.parse(readFileSync(new URL('./data/tips.json', import.meta.url), 'utf8'));
-const DATED = /오늘|내일|모레|D-\d/;
+const DATED = /오늘|내일|모레|D-\d|새해 복|한 해도 고생|크리스마스 보내/;
 
 const monday = (ymd) => addDays(ymd, -((weekday(ymd) + 6) % 7));
 const unique = (list) => [...new Set(list)];
@@ -44,6 +48,7 @@ const isBig = (show) => BIG_VENUE.test(show.venue);
 /** 예매 순위가 높거나 공연장이 큰 공연 먼저, 같으면 날짜순 */
 const place = (show) => Math.min(show.rank ?? 99, isBig(show) ? TOP_RANK : 99);
 const byImportance = (shows) => [...shows].sort((a, b) => place(a) - place(b) || a.start_date.localeCompare(b.start_date));
+const byStart = (shows) => [...shows].sort((a, b) => a.start_date.localeCompare(b.start_date));
 
 /** 한 이름이 여러 도시에서 공연해도 한 번씩만 */
 const oneEach = (shows) => [...Map.groupBy(shows, (s) => s.artist).values()].map(([first]) => first);
@@ -63,7 +68,7 @@ function rankName(row, field, artists) {
 
 /**
  * 글을 고르는 데 쓰는 자료를 계정마다 모은다. accounts는 계정마다의 규칙(accounts.js의 rulesOf)이고, 그 순서대로 돌려준다.
- * 의심스러워서 사람의 확인을 기다리는 공연과 티켓(checks.js)은 뺀다.
+ * 취소됐거나, 의심스러워서 사람의 확인을 기다리는 공연과 티켓(checks.js)은 뺀다.
  * 관람 준비 글(tips)은 여러 계정이 같은 글을 올리지 않도록 함께 센다.
  */
 export function readTopicData(db, accounts) {
@@ -73,11 +78,10 @@ export function readTopicData(db, accounts) {
     shows: db.prepare('SELECT * FROM shows WHERE artist IS NOT NULL ORDER BY start_date, title').all().map((row) => ({ ...row, booking: JSON.parse(row.booking) })),
     openings: db.prepare('SELECT * FROM openings WHERE artist IS NOT NULL ORDER BY open_at').all(),
   };
-  const { stopped } = findDoubts({ ...all, known, answers: loadAnswers(db) });
+  const { stopped } = findDoubts({ ...all, known, answers: loadAnswers(db), cancels: loadCancels(db) });
   const [shows, openings] = [all.shows, all.openings].map((rows) => rows.filter(({ id }) => !stopped.has(id)));
-  // 보낸 표시(send_key)가 남은 글은 올라갔을 수도 있으니 올린 글로 친다.
   const posts = db.prepare(`SELECT account, mode, kind, artist, category, items, COALESCE(posted_at, created_at) sent_at FROM posts
-    WHERE topic IS NOT NULL AND (main_id IS NOT NULL OR send_key IS NOT NULL) ORDER BY sent_at`).all()
+    WHERE topic IS NOT NULL AND ${SENT} ORDER BY sent_at`).all()
     .map((row) => { const at = stamp(new Date(row.sent_at)); return { ...row, items: JSON.parse(row.items), at, date: at.slice(0, 10) }; });
   const tips = Object.fromEntries(['test', 'live'].map((mode) => [mode, new Map(posts.filter((p) => p.mode === mode && p.kind === 'tip').map((p) => [p.items[0], p.date]))]));
   const shared = {
@@ -236,10 +240,25 @@ function tipChoices({ rules: { categories }, tips, kept, today }) {
     .map((tip) => ({ kind: 'tip', items: [`tip:${tip.id}`] }));
 }
 
-/** 새 소식이 없는 날의 글. 공연을 다시 알리는 글과 작은 공연 모음을 번갈아 쓰고, 둘 다 없으면 예매 순위나 관람 준비 글을 쓴다. */
+/** 늘 같은 차례로 섞는 열쇠. 가수 목록에서 나란히 있는 이름(같은 그룹의 멤버들)이 잇달아 나오지 않게 한다. */
+const shuffled = (name) => [...name].reduce((sum, ch) => (sum * 31 + ch.codePointAt(0)) % 9973, 7);
+
+/** 소개와 대표곡을 확인해 둔(data/intros.txt) 가수의 노래 추천. 곧 공연하는 이름부터 권한다. */
+function songChoices({ rules: { categories }, shows, known, history, named, kept, today }) {
+  const last = new Map(history.filter((h) => h.kind === 'songs').map((h) => [h.artist, h.date]));
+  const since = (days, date) => !date || daysBetween(date, today) >= days;
+  const next = new Map(shows.filter((s) => s.start_date > today).toReversed().map((s) => [s.artist, s.start_date]));
+  return [...known.values()].filter(({ name, category }) => categories.includes(category) && introOf(name)?.songs.length > 1
+      && !kept.has(`songs:${name}`) && since(SONG_REST_DAYS, last.get(name)) && since(REST_DAYS, named.get(name)))
+    .map(({ name }) => ({ name, day: next.get(name) ?? '9999' }))
+    .sort((a, b) => a.day.localeCompare(b.day) || shuffled(a.name) - shuffled(b.name))
+    .map(({ name }) => ({ kind: 'songs', items: [`songs:${name}`] }));
+}
+
+/** 새 소식이 없는 날의 글. 공연을 다시 알리는 글과 작은 공연 모음을 번갈아 쓰고, 둘 다 없으면 예매 순위, 관람 준비, 노래 추천을 번갈아 쓴다. */
 function* quietChoices(about) {
   const lastAt = ([{ kind }]) => about.history.findLast((h) => h.kind === kind)?.at ?? '';
-  for (const kinds of [[reminders(about), smallLists(about)], [rankChoices(about), tipChoices(about)]]) {
+  for (const kinds of [[reminders(about), smallLists(about)], [rankChoices(about), tipChoices(about), songChoices(about)]]) {
     yield* kinds.filter((list) => list.length).sort((a, b) => lastAt(a).localeCompare(lastAt(b))).flat();
   }
 }
@@ -335,12 +354,13 @@ const MAKE = {
     const mine = about.rules.categories.filter((c) => FROM_ABROAD.includes(c));
     const name = mine.length === 1 ? GENRES[mine[0]].list : '내한 공연';
     const all = byImportance(visitors(about, month));
+    const everyone = byStart(all); // 그림에는 글에 못 실은 팀까지 모두 적는다.
     for (let count = all.length; count > 1; count -= 1) {
-      const shows = all.slice(0, count).sort((a, b) => a.start_date.localeCompare(b.start_date));
+      const shows = byStart(all.slice(0, count));
       const categories = unique(shows.map((s) => s.category));
-      const topic = { shows, rest: all.length - count, headline: `${Number(month.slice(5))}월 ${name} ${all.length}팀`, tag: tagsOf(categories) };
+      const topic = { shows, everyone, rest: all.length - count, headline: `${Number(month.slice(5))}월 ${name} ${all.length}팀`, tag: tagsOf(categories) };
       if (whatFits({ kind: 'month', ...topic }).length < count) continue;
-      return { ...topic, items: [item], category: categories.length === 1 ? categories[0] : null, reason: '한 달에 한 번 · 내한 공연 모음' };
+      return { ...topic, items: [item], category: categories.length === 1 ? categories[0] : null, reason: '내한 공연 모음 · 하나씩 따로도 알려요' };
     }
     return null;
   },
@@ -364,6 +384,17 @@ const MAKE = {
   tip(_, [item]) {
     const tip = TIPS.find(({ id }) => item === `tip:${id}`);
     return tip ? { items: [item], headline: tip.title, lines: tip.lines, tag: tip.tag, reason: '새 소식이 없는 날 · 관람 준비' } : null;
+  },
+
+  /** 앞으로 하는 공연이 있으면 가장 가까운 것을 함께 알린다. 그 날짜가 바뀌면 이 글에도 바로잡는 댓글이 달린다. */
+  songs({ known, shows, today }, [item]) {
+    const artist = known.get(item.slice('songs:'.length));
+    const found = artist && introOf(artist.name);
+    if (!found || found.songs.length < 2) return null;
+    return {
+      items: [item], shows: shows.filter((s) => s.artist === artist.name && s.start_date > today).slice(0, 1), artist: artist.name, category: artist.category,
+      headline: `오늘은 ${artist.name} 노래 어때요?`, intro: found.text, songs: found.songs.slice(0, SONGS), reason: '새 소식이 없는 날 · 노래 추천',
+    };
   },
 };
 

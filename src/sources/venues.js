@@ -1,4 +1,6 @@
 // 공연장과 제작사가 직접 올리는 티켓 오픈 공지. 자동으로 읽는 것을 막지 않는 곳만, 날짜와 장소 같은 사실만 읽는다.
+// 같은 목록에 공연 취소나 연기를 알리는 공지(call)가 있으면 제목만 함께 넘긴다. 어느 공연의 이야기인지는 cancel.js가 가린다.
+import { callOf } from '../cancel.js';
 import { requestText } from '../http.js';
 import { squeeze } from '../text.js';
 import { addDays, dayRange, kst, toYmd } from '../time.js';
@@ -6,6 +8,7 @@ import { cleanTitle, linesOf, parseShortDates, parseShowDates, parseWhen, plain,
 
 const NOTICE_DAYS = 30; // 오픈 시각이 본문에만 있는 곳은 최근에 올린 공지만 열어 본다.
 const KIDS = /아시테지|어린이|가족극|키즈/;
+const isCall = (title) => callOf(title) !== null && !KIDS.test(title);
 const isRecent = (written) => written >= addDays(kst().date, -NOTICE_DAYS);
 
 // ── 세종문화회관 ──
@@ -138,12 +141,15 @@ export const arko = {
 
 const LG = 'https://www.lgart.com/community/ko/notice';
 const BUSAN = 'https://classicbusan.busan.go.kr/community/notice';
-const ticketNotices = (site, html) => articles(site, html).filter((a) => a.CategoryName === '티켓' && /오픈/.test(a.Title) && !KIDS.test(a.Title));
+const ticketNotices = (site, html) => articles(site, html).filter((a) => a.CategoryName === '티켓' && /오픈/.test(a.Title) && !isCall(a.Title) && !KIDS.test(a.Title));
+const callNotices = (site, url, html) => articles(site, html).filter((a) => isCall(a.Title))
+  .map((a) => ({ call: true, title: squeeze(a.Title), written: written(a), url: `${url}/${a.ArticleID}`, venue: site }));
 
 export function parseLgList(html) {
-  return ticketNotices('LG아트센터', html).map((a) => ({
+  const openings = ticketNotices('LG아트센터', html).map((a) => ({
     id: `lgart-${a.ArticleID}`, site: 'LG아트센터', title: cleanTitle(a.Title), written: written(a), url: `${LG}/${a.ArticleID}`,
   }));
+  return [...openings, ...callNotices('LG아트센터', LG, html)];
 }
 
 export const lgart = {
@@ -156,7 +162,7 @@ export const lgart = {
 
 /** '2027년 1월 기획 공연 -"김선욱 베토벤 피아노 소나타 리사이틀" 티켓 오픈 공지'에서 공연 이름만 */
 export function parseBusanList(html) {
-  return ticketNotices('부산콘서트홀', html).map((a) => {
+  const openings = ticketNotices('부산콘서트홀', html).map((a) => {
     const title = cleanTitle(a.Title.normalize('NFKC'));
     const name = squeeze(inside(inside(title, /\[(.+)\]/), /^[^"]*-\s*"(.+)"/));
     return {
@@ -169,6 +175,7 @@ export function parseBusanList(html) {
       url: `${BUSAN}/${a.ArticleID}`,
     };
   });
+  return [...openings, ...callNotices('부산콘서트홀', BUSAN, html)];
 }
 
 /** '■ 오픈공연' 아래에 적힌 공연 날짜. 여러 공연을 한꺼번에 열면 적지 않는다. */
@@ -200,9 +207,11 @@ export function parseBalconyList(html) {
     written: /class="date">([\d-]+)/.exec(row)?.[1],
     text: /class="main_cont">([\s\S]*?)<\/p>/.exec(row)?.[1] ?? '',
   })).filter((row) => row.id && row.title && row.written);
-  return readable('클럽발코니', rows).filter(({ title }) => /티켓\s*오픈/.test(title) && !KIDS.test(title)).map(({ id, title, written, text }) => {
+  return readable('클럽발코니', rows).filter(({ title }) => isCall(title) || (/티켓\s*오픈/.test(title) && !KIDS.test(title))).map(({ id, title, written, text }) => {
+    const url = `${BALCONY}&no=${id}&mari_mode=view@view`;
+    if (isCall(title)) return { call: true, title, written, url };
     const times = readOpenTimes(linesOf(text), written);
-    return { id: `balcony-${id}`, site: '클럽발코니', title: cleanTitle(title), field: 'classic', written, url: `${BALCONY}&no=${id}&mari_mode=view@view`, ...(times.openAt && times) };
+    return { id: `balcony-${id}`, site: '클럽발코니', title: cleanTitle(title), field: 'classic', written, url, ...(times.openAt && times) };
   });
 }
 
@@ -229,8 +238,8 @@ const SEENSEE = 'https://www.iseensee.com/Home/Community/Notice.aspx';
 export function parseSeenseeList(html) {
   return readable('신시컴퍼니', [...html.matchAll(/IdArticle=(\d+)'>([\s\S]*?)<\/a>\s*<\/span>\s*<\/td>\s*<td>([\d.]+)<\/td>/g)])
     .map(([, id, title, day]) => ({ id: `seensee-${id}`, title: plain(title), written: toYmd(day), url: `${SEENSEE}?mode=v&IdArticle=${id}` }))
-    .filter((row) => /티켓\s*오픈/.test(row.title) && !KIDS.test(row.title))
-    .map((row) => ({ ...row, site: '신시컴퍼니', title: cleanTitle(row.title) }));
+    .filter((row) => isCall(row.title) || (/티켓\s*오픈/.test(row.title) && !KIDS.test(row.title)))
+    .map((row) => (isCall(row.title) ? { call: true, title: row.title, written: row.written, url: row.url } : { ...row, site: '신시컴퍼니', title: cleanTitle(row.title) }));
 }
 
 export function parseSeenseeDetail(html, near) {

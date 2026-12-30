@@ -1,7 +1,8 @@
 // 글에 적는 날짜, 시각, 장소. 전에 알던 것과 견줘서 무엇이 바뀌었는지 알아낸다.
-import { datesOf, shortVenue, tidyVenue } from './compose.js';
+import { datesOf } from './compose.js';
 import { letters } from './text.js';
 import { dayRange, daysBetween, shortDay } from './time.js';
+import { shortVenue, tidyVenue } from './venues.js';
 
 /** 한쪽이 '벡스코', 다른 쪽이 '벡스코 오디토리움'처럼 더 자세히 적었을 뿐이면 같은 곳이다. loose면 홀이 달라도 같은 건물이면 된다. */
 export function samePlace(a, b, { loose = false } = {}) {
@@ -42,12 +43,13 @@ export const openingFacts = (opening) => ({ 선예매: moment(opening.presale_at
 
 /**
  * 글에 적은 공연과 티켓을 나중에 견줄 수 있게 남긴다(posts.facts). until이 지나면 더 살펴보지 않는다.
- * 여럿을 모은 글에는 공연 시각을, 한 달 모음에는 장소도 적지 않으므로 뺀다.
+ * 여럿을 모은 글과 노래 추천에는 공연 시각을, 한 달 모음에는 장소도 적지 않으므로 뺀다.
+ * 한 달 모음은 그림을 함께 올렸으면(pictured) 글에 못 싣고 그림에만 적은 팀까지 남긴다.
  */
-export const toldOf = ({ kind, shows, events = [] }) => [
-  ...shows.filter((s) => !s.sample).map((s) => {
+export const toldOf = ({ kind, shows, everyone = shows, events = [] }, { pictured = false } = {}) => [
+  ...(pictured ? everyone : shows).filter((s) => !s.sample).map((s) => {
     const { 날짜, 시각, 장소 } = showFacts(s);
-    const facts = kind === 'month' ? { 날짜 } : shows.length > 1 ? { 날짜, 장소 } : { 날짜, 장소, 시각 };
+    const facts = kind === 'month' ? { 날짜 } : shows.length > 1 || kind === 'songs' ? { 날짜, 장소 } : { 날짜, 장소, 시각 };
     return { kind: 'show', id: s.id, name: s.artist, title: s.title, until: `${s.start_date} 23:59`, facts };
   }),
   ...events.map(({ id, artist, title, times }) => ({

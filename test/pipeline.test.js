@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getAccount, putAccount, rulesOf, saveAccount } from '../src/accounts.js';
+import { loadArtists } from '../src/artists.js';
 import { loadSamples } from '../src/collect.js';
 import { DISCLOSURE } from '../src/compose.js';
 import { saveSettings } from '../src/db.js';
@@ -33,7 +34,7 @@ async function setup(t, { live = true, links = true } = {}) {
   }
   if (links) addLink(db, { name: '콘서트 망원경', url: 'https://link.coupang.com/a/two' });
   const publisher = () => createX(KEYS, { ...x.token, until: Date.now() + 3600000 }, { base: x.base });
-  const deps = { publisher, show: async () => { throw new Error('부르면 안 됨'); }, collect: async () => {}, notices: async () => {} };
+  const deps = { publisher, show: async () => { throw new Error('부르면 안 됨'); }, collect: async () => {} };
   const run = (over = {}) => runSlot({ db, secrets: KEYS, account, slot: SLOT, now: () => NOW, delays: [1, 1], ...over, deps: { ...deps, ...over.deps } });
   return { db, x, account, run, publisher };
 }
@@ -187,7 +188,9 @@ test('올리기 직전에 공연장이 바뀌었으면 새 공연장으로 쓴�
 test('알릴 소식이 없는 정해진 시각은 쉬고, 그 시각은 끝난 것으로 본다', async (t) => {
   const { db, account, x, run } = await setup(t);
   db.exec('DELETE FROM shows');
-  db.prepare("INSERT INTO hidden (account, headline, items, created_at) VALUES (?, '', ?, '')").run(account, JSON.stringify(['seat', 'ticketing', 'winter', 'lightstick', 'opening', 'musical', 'standing', 'classic', 'plan', 'pickup'].map((id) => `tip:${id}`)));
+  const tips = ['seat', 'ticketing', 'winter', 'lightstick', 'opening', 'musical', 'standing', 'classic', 'plan', 'pickup'].map((id) => `tip:${id}`);
+  const songs = loadArtists(db).map(({ name }) => `songs:${name}`);
+  db.prepare("INSERT INTO hidden (account, headline, items, created_at) VALUES (?, '', ?, '')").run(account, JSON.stringify([...tips, ...songs]));
   assert.equal((await run()).result, 'rested');
   assert.equal(x.requests.length, 0);
   assert.equal(post(db).status, 'rested');
@@ -367,7 +370,7 @@ test('인터넷이 끊겼으면 첫 계정만 기다려 보고, 나머지는 다
   const done = await liveThrough(db, { from: '2026-12-29', to: '2026-12-29', off: (time) => !time.endsWith('12:00'), delays: [1, 1, 1], deps: { collect } });
   assert.equal(done.length, 8);
   assert.ok(done.every((line) => line === '29 12:00 정해진 시각 failed'), done.join());
-  assert.equal(asked, 4 + 7);
+  assert.equal(asked, 4 + 7 + 1);
 });
 
 test('공연 일정을 받지 못했으면 전에 받은 것으로 올리고, 받을 때까지 깨어날 때마다 한 번씩 다시 받는다', async (t) => {
@@ -375,14 +378,23 @@ test('공연 일정을 받지 못했으면 전에 받은 것으로 올리고, �
   loadSamples(db, NOW);
   db.exec("UPDATE accounts SET started_at = '2026-12-29 07:00'");
   const asked = [];
-  const collect = async ({ now }) => {
+  const collect = async ({ now, shows }) => {
+    if (!shows) return;
     const time = stamp(now).slice(11);
     asked.push(time);
     saveSettings(db, { collect: { kopis: time < '15:00' ? { ok: false, error: 'KOPIS에 연결하지 못했어요.', failedAt: now.toISOString() } : { ok: true, at: now.toISOString() } } });
   };
   const done = await liveThrough(db, { from: '2026-12-29', to: '2026-12-29', deps: { collect } });
-  assert.deepEqual(asked, ['12:00', '13:00', '14:00', '15:00', '18:00']);
+  assert.deepEqual(asked, ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '18:00', '21:00']);
   assert.deepEqual(done.filter((line) => line.endsWith('posted')).length, 10);
+});
+
+test('올릴 글이 없는 시각에도 세 시간마다 일정을 새로 받는다', async (t) => {
+  const db = tempDb(t);
+  const asked = [];
+  const collect = async ({ now, shows }) => { if (shows) { asked.push(stamp(now).slice(11)); saveSettings(db, { collect: { kopis: { ok: true, at: now.toISOString() } } }); } };
+  await liveThrough(db, { from: '2026-12-29', to: '2026-12-29', deps: { collect } });
+  assert.deepEqual(asked, ['09:00', '12:00', '15:00', '18:00', '21:00']);
 });
 
 test('도중에 PC가 꺼지면 멈춘 단계를 남기고, 다음 실행이 이어서 올린다', async (t) => {

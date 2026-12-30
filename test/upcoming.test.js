@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { accountNames, allTimes, getAccount, loadAccounts, putAccount, removeAccount, saveAccount } from '../src/accounts.js';
 import { loadSamples } from '../src/collect.js';
+import { saveSettings } from '../src/db.js';
 import { UserError } from '../src/errors.js';
 import { GENRES } from '../src/genres.js';
 import { getPin, loadHidden, loadPins, setPin, unhide } from '../src/pins.js';
 import { addLink } from '../src/products.js';
 import { fromKst } from '../src/time.js';
-import { backToRule, chooseFor, editFor, hideAt, moveTo, readUpcoming, restAt, topicChoices, writeFor } from '../src/upcoming.js';
+import { backToRule, cardAt, chooseFor, editFor, hideAt, moveTo, readUpcoming, restAt, topicChoices, writeFor } from '../src/upcoming.js';
 import { liveThrough, tempDb } from './helpers.js';
 
 const now = fromKst('2026-12-29 08:00');
@@ -84,7 +85,7 @@ test('고르고, 고치고, 직접 쓰고, 쉬기로 한 대로 올라간다', a
   assert.ok(later.planned > NOON(31), '더 뒤에 올라가기로 한 글을 당겨 온다');
   chooseFor(db, at(JPOP, NOON(29), later), { now });
   const { key, main } = slotOf(JPOP, NOON(30)).post;
-  editFor(db, at(JPOP, NOON(30), { key, text: `${main}\n꼭 가 보세요` }), { now });
+  editFor(db, at(JPOP, NOON(30), { key, text: `${main.split('\n').slice(0, -1).join('\n')}\n꼭 가 보세요` }), { now });
   writeFor(db, at(JPOP, NOON(31), { text: '  직접 쓴 글\r\n둘째 줄 ' }), { now });
   restAt(db, at(1, NOON(30)), { now });
   const plan = upcoming().filter((e) => e.slot < '2027');
@@ -95,6 +96,19 @@ test('고르고, 고치고, 직접 쓰고, 쉬기로 한 대로 올라간다', a
   const sent = db.prepare('SELECT account, slot, main_text, reply_text FROM posts ORDER BY slot, account').all();
   assert.deepEqual(sent.map((p) => ({ ...p })), plan.map(({ account, slot, post }) => ({ account, slot, main_text: post?.main ?? null, reply_text: post?.reply ?? null })), '예정에서 본 글이 그대로 올라간다');
   assert.deepEqual([...loadPins(db, 1), ...loadPins(db, JPOP)], [], '올린 뒤에는 정해 둔 것을 지운다');
+});
+
+test('앞으로 올릴 글의 그림을 미리 보여 주고, 그림을 끄면 보여 주지 않는다', (t) => {
+  const { db, upcoming } = setup(t);
+  saveSettings(db, { pictures: true });
+  const posts = upcoming().map((e) => e.post).filter(Boolean);
+  const asked = (card) => Object.fromEntries(new URL(card, 'http://127.0.0.1').searchParams);
+  assert.ok(posts.length > 20 && posts.every((post) => post.card.startsWith('/card?')));
+  for (const { card, headline } of posts) assert.ok(cardAt(db, asked(card)).name, headline);
+  assert.throws(() => cardAt(db, { ...asked(posts[0].card), kind: 'constructor' }), UserError);
+  assert.throws(() => cardAt(db, { ...asked(posts[0].card), items: '["없는 공연"]' }), UserError);
+  saveSettings(db, { pictures: false });
+  assert.ok(upcoming().every((e) => !e.post?.card));
 });
 
 test('다른 시각으로 옮기면 그 시각에 정해 둔 것과 바꾸고, 날짜가 바뀌면 틀리는 문구는 뺀다', (t) => {

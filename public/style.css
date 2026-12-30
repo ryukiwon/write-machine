@@ -278,6 +278,14 @@ legend { margin-bottom: 8px; padding: 0; font-size: 0.875rem; font-weight: 500; 
 .post header strong { font-weight: 600; }
 .post header span { font-size: 0.875rem; color: var(--muted-foreground); }
 .post-text { margin-top: 2px; white-space: pre-line; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.6; }
+/* 함께 올라가는 그림. 그림 안의 크기는 늘 1080×1350이라 통째로 4분의 1로 줄여 보여 준다. */
+.picture { display: block; width: 270px; height: 337px; margin-top: 10px; border-radius: 12px; overflow: hidden; }
+.picture img { display: block; width: 100%; height: auto; }
+.picture iframe { width: 1080px; height: 1350px; border: 0; transform: scale(0.25); transform-origin: 0 0; pointer-events: none; }
+@media (max-width: 440px) {
+  .picture { width: 216px; height: 270px; }
+  .picture iframe { transform: scale(0.2); }
+}
 .no-reply { grid-column: 2; padding: 10px 14px; border: 1px dashed var(--input); border-radius: 10px; font-size: 0.875rem; color: var(--muted-foreground); }
 .no-reply a { color: var(--foreground); white-space: nowrap; }
 #next > .hint { margin-top: 12px; }
@@ -448,6 +456,7 @@ td .person { line-height: 1.45; }
 .part > p:not(.error) { max-width: 52em; font-size: 0.875rem; color: var(--muted-foreground); }
 .part.form { gap: 18px; }
 .part .fields { max-width: 320px; }
+.part .fields.wide { max-width: 52em; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .setting p { max-width: 52em; margin-top: 2px; font-size: 0.875rem; color: var(--muted-foreground); }
 .switch { width: 46px; min-height: 0; height: 26px; padding: 3px; justify-content: flex-start; border: 0; border-radius: 99px; background: var(--input); box-shadow: none; }

@@ -19,6 +19,14 @@ export class RemoteError extends Error {
 
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** 옛 사이트는 글자를 UTF-8이 아니라 EUC-KR로 보낸다. 응답에 적혀 있지 않으면 화면 앞부분에 적힌 것을 본다. */
+async function textOf(response) {
+  const bytes = await response.arrayBuffer();
+  const type = response.headers.get('content-type') ?? '';
+  const said = /charset=/i.test(type) ? type : new TextDecoder('latin1').decode(bytes.slice(0, 2000));
+  return new TextDecoder(/charset=["']?(?:euc-kr|ks_c_5601|cp949)/i.test(said) ? 'euc-kr' : 'utf-8').decode(bytes);
+}
+
 export async function request(url, { timeout = 20000, label = '사이트', headers, ...init } = {}) {
   try {
     const response = await fetch(url, {
@@ -26,7 +34,7 @@ export async function request(url, { timeout = 20000, label = '사이트', heade
       headers: { 'User-Agent': 'concert-schedule-reader/1.0', ...headers },
       signal: AbortSignal.timeout(timeout),
     });
-    return { status: response.status, headers: response.headers, body: await response.text() };
+    return { status: response.status, headers: response.headers, body: await textOf(response) };
   } catch (cause) {
     const slow = cause.name === 'TimeoutError';
     throw new RemoteError(`${label}에 ${slow ? '응답이 없어요' : '연결하지 못했어요'}. 인터넷 연결을 확인해 주세요.`, { retry: true, cause });

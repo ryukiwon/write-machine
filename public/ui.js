@@ -88,8 +88,14 @@ export const money = (n) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
 
 export const accountOf = (id) => state.accounts.find((a) => a.id === id);
 const covered = () => new Set(state.accounts.filter((a) => !a.resting).flatMap((a) => a.categories));
+/** 이 계정을 연결해 둔 곳들. except는 뺄 곳 */
+export const placesOf = (account, except) => [['x', 'X'], ['threads', 'Threads']].filter(([id]) => account[id] && id !== except).map(([id, name]) => ({ name, user: `@${account[id].username}` }));
+/** 'X와 Threads'. 연결한 곳이 없으면 빈 글자 */
+export const placeNames = (account, except) => placesOf(account, except).map(({ name }) => name).join('와 ');
+/** 'X @이름, Threads @이름' */
+export const placeUsers = (account) => placesOf(account).map(({ name, user }) => `${name} ${user}`).join(', ');
 /** 실제로 올리기 전에 알려 둘 것 */
-export const liveNote = ({ x, via }) => `@${x.username} 계정에 바로 공개돼요. ${via === 'api' ? `X 요금이 많아도 ${money(state.cost.perPost)} 나가요.` : state.connections.local?.posting ?? ''}`;
+export const liveNote = (account) => `${placeUsers(account)} 계정에 바로 공개돼요. ${!account.x ? '' : account.via === 'api' ? `X 요금이 많아도 ${money(state.cost.perPost)} 나가요.` : state.connections.local?.posting ?? ''}`;
 /** 쉬지 않는 계정이 맡은 장르. 적힌 순서대로 */
 export const activeGenres = () => { const mine = covered(); return Object.keys(state.categoryNames).filter((c) => mine.has(c)); };
 /** 그 장르의 공연과 티켓 오픈 */
@@ -202,16 +208,20 @@ export function onSubmit(form, path, read, done, after) {
   });
 }
 
-/* ---------- X에 올라갈 모습 ---------- */
+/* ---------- 올라갈 모습 ---------- */
+
+/** 글과 함께 올라가는 그림. 올린 글은 그려 둔 파일을, 앞으로 올릴 글은 지금 소식으로 그린 모습을 보여 준다. 누르면 제 크기로 열린다. */
+const pictureOf = ({ picture, card }) => (picture || card) && el('a', { className: 'picture', href: picture?.src ?? card, target: '_blank', rel: 'noopener', ariaLabel: '함께 올라가는 그림 크게 보기' },
+  picture ? el('img', { loading: 'lazy', alt: picture.alt, src: picture.src }) : el('iframe', { loading: 'lazy', title: '함께 올라가는 그림', tabIndex: -1, src: card }));
 
 /** empty는 댓글이 없을 때 보여 줄 말. null이면 아무 말도 하지 않는다. */
-export function thread({ main, mainWeight, reply, replyWeight, fixes = [] }, account, empty = ['맞는 상품 링크가 없어서 댓글 없이 올라가요. ', el('a', { href: '#products' }, '상품 링크 넣기')]) {
-  const name = account?.x?.name ?? account?.name ?? '지운 계정';
-  const part = (label, text, count) => el('div', { className: 'post' }, avatar(name), el('div', {},
+export function thread({ main, mainWeight, reply, replyWeight, fixes = [], picture, card }, account, empty = ['맞는 상품 링크가 없어서 댓글 없이 올라가요. ', el('a', { href: '#products' }, '상품 링크 넣기')]) {
+  const name = account?.x?.name ?? account?.threads?.name ?? account?.name ?? '지운 계정';
+  const part = (label, text, count, more) => el('div', { className: 'post' }, avatar(name), el('div', {},
     el('header', {}, el('strong', {}, name), el('span', {}, count ? `${label} ${count}/280` : label)),
-    el('p', { className: 'post-text' }, text)));
+    el('p', { className: 'post-text' }, text), more));
   return el('div', { className: 'thread' },
-    part('본문', main, mainWeight),
+    part('본문', main, mainWeight, pictureOf({ picture, card })),
     reply && part('댓글', reply, replyWeight),
     fixes.map(({ text, at, sent, late, error }) => part(sent ? `바뀐 일정 댓글 ${when(at)}` : late ? '제때 달지 못한 댓글' : error ? '댓글을 달지 못해서 다시 달 예정' : '곧 달 댓글', text)),
     !reply && empty && el('div', { className: 'post' }, el('p', { className: 'no-reply' }, ...empty)));

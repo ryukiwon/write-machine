@@ -1,12 +1,14 @@
 // 업로드 예정. 앞으로 두 주 동안 어느 계정에 어느 글이 올라갈지 보여 주고, 사람이 미리 바꾼 것을 저장한다.
 import { getAccount, loadAccounts, rulesOf } from './accounts.js';
 import { loadArtists } from './artists.js';
+import { canDraw, cardOf } from './card.js';
 import { clip, composeReply, writeMain } from './compose.js';
 import { getSettings } from './db.js';
 import { need } from './errors.js';
 import { clearPin, getPin, hide, setPin } from './pins.js';
 import { planAhead } from './plan.js';
 import { pickLinks } from './products.js';
+import { turnOf } from './remarks.js';
 import { missedSlots } from './schedule.js';
 import { X_LIMIT, looksLikeUrl, weight } from './text.js';
 import { addDays, fromKst, stamp } from './time.js';
@@ -15,15 +17,20 @@ import { factsOf, isDated, listTopics, makeTopic, pickTopic, readTopicData } fro
 const DAYS = 14;
 const CHANGED = '그사이 예정이 바뀌었어요. 다시 확인하고 골라 주세요.';
 
-const artistsOf = (db) => new Map(loadArtists(db).map((a) => [a.name, a]));
+/** 글을 쓰는 데 드는 것. talk는 소개와 덕담을 붙이는지, pictures는 그림을 함께 올리는지 */
+function writingOf(db) {
+  const { talk, pictures } = getSettings(db);
+  return { artists: new Map(loadArtists(db).map((a) => [a.name, a])), talk, pictures };
+}
 
-/** 글감 하나가 이 계정에서 어떻게 보일지. 상품 링크가 있으면 댓글까지 */
-function look(db, artists, { account, at, topic, text = null }) {
+/** 글감 하나가 이 계정에서 어떻게 보일지. 상품 링크가 있으면 댓글까지. slot은 채우는 자리이고 at은 올리는 때다. card는 함께 올릴 그림을 보여 주는 주소 */
+function look(db, { artists, talk, pictures }, { account, at, slot = at, topic, text = null }) {
   const reply = topic.kind === 'text' ? null : composeReply(pickLinks(db, topic.artist, account));
-  const main = writeMain({ topic, text }, { artist: artists.get(topic.artist), today: at.slice(0, 10), ads: Boolean(reply) });
+  const main = writeMain({ topic, text }, { artist: artists.get(topic.artist), today: at.slice(0, 10), ads: Boolean(reply), turn: talk ? turnOf(account, slot) : null });
   return {
     key: topic.topic, kind: topic.kind, items: topic.items, headline: topic.headline, reason: topic.reason, category: topic.category, artist: topic.artist,
     sample: topic.shows.some((s) => s.sample), main, mainWeight: weight(main), reply: reply?.text ?? null, replyWeight: reply ? weight(reply.text) : 0,
+    card: pictures && canDraw(topic.kind) ? `/card?${new URLSearchParams({ account, at, kind: topic.kind, items: JSON.stringify(topic.items) })}` : null,
   };
 }
 
@@ -39,11 +46,11 @@ export function readUpcoming(db, { now = new Date(), clock = null } = {}) {
   const missed = Object.fromEntries(rules.map((r) => [r.id, makeUp && clock ? missedSlots(db, r, now) : []]));
   const lines = readTopicData(db, rules).map((data) => ({ data, missed: missed[data.rules.id] }));
   const pins = new Map(lines.flatMap(({ data }) => data.pins.map((pin) => [`${data.rules.id} ${pin.slot}`, pin])));
-  const artists = artistsOf(db);
+  const writing = writingOf(db);
   const entries = planAhead(lines, { days: DAYS, now, checks: clock?.checks }).map(({ topic, text, by, ...entry }) => {
     const pin = pins.get(`${entry.account} ${entry.slot}`);
     const how = by === 'rule' ? null : ['text', 'rest'].includes(pin.kind) ? pin.kind : text ? 'edited' : 'topic';
-    return { ...entry, how, pinned: Boolean(pin), post: topic && look(db, artists, { ...entry, topic, text }) };
+    return { ...entry, how, pinned: Boolean(pin), post: topic && look(db, writing, { ...entry, topic, text }) };
   });
   return { entries, missed };
 }
@@ -51,7 +58,17 @@ export function readUpcoming(db, { now = new Date(), clock = null } = {}) {
 /** 지금 바로 올리면 나갈 글. 알릴 것이 없으면 null */
 export function postNow(db, account, now = new Date()) {
   const topic = pickTopic(readTopicData(db, [rulesOf(db, getAccount(db, account))])[0], now);
-  return topic && look(db, artistsOf(db), { account, at: stamp(now), topic });
+  return topic && look(db, writingOf(db), { account, at: stamp(now), topic });
+}
+
+/** look이 알려 준 주소로 보여 줄 그림의 내용 */
+export function cardAt(db, { account, at, kind, items }) {
+  const found = getAccount(db, Number(account));
+  need(found && canDraw(kind), CHANGED);
+  const [data] = readTopicData(db, [rulesOf(db, found)]);
+  const topic = makeTopic(data, { kind, items: JSON.parse(items) }, fromKst(at));
+  need(topic, CHANGED);
+  return cardOf(topic, { today: at.slice(0, 10), tone: found.categories[0] });
 }
 
 /* ---------- 미리 정하기 ---------- */
@@ -80,10 +97,10 @@ const pinOf = ({ kind, items, headline }) => ({ kind, items, headline });
 /** 이 시각에 고를 수 있는 글을 모두, 규칙이 고르는 순서대로. planned는 지금 그 글이 올라가기로 한 시각 */
 export function topicChoices(db, { account, slot }, { now = new Date(), clock } = {}) {
   const { data, at } = openSlot(db, account, slot, now);
-  const artists = artistsOf(db);
+  const writing = writingOf(db);
   const mine = readUpcoming(db, { now, clock }).entries.filter((e) => e.account === account && e.post);
   const plannedAt = new Map(mine.flatMap((e) => e.post.items.map((item) => [item, e.at])));
-  return listTopics(data, at).map((topic) => ({ ...look(db, artists, { account, at: slot, topic }), planned: plannedAt.get(topic.items[0]) ?? null }));
+  return listTopics(data, at).map((topic) => ({ ...look(db, writing, { account, at: slot, topic }), planned: plannedAt.get(topic.items[0]) ?? null }));
 }
 
 /** 이 시각에 올릴 글을 고른다. */

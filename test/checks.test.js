@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { loadAccounts, putAccount, saveAccount } from '../src/accounts.js';
 import { classify, loadArtists } from '../src/artists.js';
-import { answerTo, findDoubts, readDoubts, readQuestions, takeBack } from '../src/checks.js';
+import { answerTo, findDoubts, readDoubts, takeBack } from '../src/checks.js';
 import { collect } from '../src/collect.js';
 import { composeFix } from '../src/compose.js';
 import { openDb } from '../src/db.js';
@@ -54,7 +54,7 @@ async function setup(t, { live = true } = {}) {
     saveAccount(db, account, { mode: 'live', via: 'api', x: ACCOUNT, startedAt: '2026-12-29 11:00' });
     db.prepare("INSERT INTO settings (key, value) VALUES ('collect', ?)").run(JSON.stringify({ kopis: { ok: true, at: NOW.toISOString(), count: 1 } }));
   }
-  const deps = { publisher: () => createX(KEYS, { ...x.token, until: Date.now() + 3600000 }, { base: x.base }), show: async (key, id) => kopisOf(db, id), collect: async () => {}, notices: async () => {} };
+  const deps = { publisher: () => createX(KEYS, { ...x.token, until: Date.now() + 3600000 }, { base: x.base }), show: async (key, id) => kopisOf(db, id), collect: async () => {} };
   const log = [];
   return {
     db, x, account, log,
@@ -64,7 +64,8 @@ async function setup(t, { live = true } = {}) {
 }
 const lastPost = (db) => db.prepare('SELECT * FROM posts ORDER BY id DESC').get();
 const facts = (db) => JSON.parse(lastPost(db).facts);
-const names = (questions) => questions.map((q) => [q.kind, (q.show ?? q.opening ?? q.told).id]);
+const names = (questions) => questions.map((q) => [q.kind, (q.show ?? q.opening).id]);
+const questionsOf = (db) => readDoubts(db).questions;
 
 test('전에 만든 데이터에는 없는 칸을 더하고, 있던 내용은 그대로 둔다', (t) => {
   let db;
@@ -103,6 +104,7 @@ test('함께 나오는 손님보다 주인공의 이름을, 이름이 겹치는 
   assert.equal(name('제시 골드 (JESSE GOLD) 내한공연'), '제시 골드');
   assert.equal(name('KOREA x JAPAN EXCHANGE CONCERT: 플레이리스트 와와 vol.2'), null);
   assert.equal(name('UNDERCITY presents Nicole Moudaber 니콜 무데이버 내한 공연'), 'Nicole Moudaber 니콜 무데이버');
+  assert.equal(classify({ title: 'UNDERCITY presents, Chris Liebing', visit: 1 }, artists).name, 'Chris Liebing', '여는 곳의 이름은 가수가 아니다');
 });
 
 test('이름만 같은 다른 가수일 수 있는 공연을 가려낸다', (t) => {
@@ -139,14 +141,14 @@ test('이름이 맞다고 하면 같은 회사가 여는 공연까지 풀고, �
   addShow(db, 'B', '유리 로즈 콘서트 [부산]', { start: '2027-01-11', organizer: '장미기획' });
   addShow(db, 'C', '유리 로즈 콘서트 [대구]', { start: '2027-01-12', organizer: '다른기획' });
   const key = (id) => `name:${id}:유리`;
-  assert.deepEqual(names(readQuestions(db, NOW)), [['name', 'A'], ['name', 'B'], ['name', 'C']]);
+  assert.deepEqual(names(questionsOf(db)), [['name', 'A'], ['name', 'B'], ['name', 'C']]);
   answerTo(db, { key: key('A'), answer: 'yes' }, NOW);
   assert.deepEqual([...readDoubts(db).stopped], ['C']);
   answerTo(db, { key: key('C'), answer: 'no' }, NOW);
-  assert.deepEqual(readQuestions(db, NOW), []);
+  assert.deepEqual(questionsOf(db), []);
   assert.deepEqual([...readDoubts(db).stopped], ['C'], '묻지 않지만 글에는 쓰지 않는다');
   takeBack(db, key('A'));
-  assert.deepEqual(names(readQuestions(db, NOW)), [['name', 'A'], ['name', 'B']], '되돌리면 다시 묻는다');
+  assert.deepEqual(names(questionsOf(db)), [['name', 'A'], ['name', 'B']], '되돌리면 다시 묻는다');
   assert.throws(() => answerTo(db, { key: key('A'), answer: 'kopis' }, NOW), /고를 수 없는/);
   assert.throws(() => answerTo(db, { key: 'name:없음:유리', answer: 'yes' }, NOW), /그사이 풀린/);
 });
@@ -160,10 +162,10 @@ test('KOPIS와 티켓 소식의 날짜나 장소가 다르면 둘 다 멈추고,
   notice('more', '아이유 콘서트 추가 공연', '1.6(수)');
   notice('city', '아이유 콘서트 부산', '1.6(수)', '벡스코');
   notice('blank', '아이유 콘서트', null);
-  assert.deepEqual(readQuestions(db, NOW), [], '맞거나, 다른 공연이거나, 알 수 없는 것은 묻지 않는다');
+  assert.deepEqual(questionsOf(db), [], '맞거나, 다른 공연이거나, 알 수 없는 것은 묻지 않는다');
 
   notice('off', '아이유 콘서트', '1.6(수)');
-  assert.deepEqual(names(readQuestions(db, NOW)), [['clash', 'K']]);
+  assert.deepEqual(names(questionsOf(db)), [['clash', 'K']]);
   assert.deepEqual([...readDoubts(db).stopped], ['K', 'off']);
   const key = 'clash:K:off';
   answerTo(db, { key, answer: 'site' }, NOW);
@@ -174,19 +176,19 @@ test('KOPIS와 티켓 소식의 날짜나 장소가 다르면 둘 다 멈추고,
 
   db.exec("DELETE FROM openings WHERE id <> 'off'");
   db.exec("UPDATE shows SET start_date = '2027-01-07', end_date = '2027-01-07' WHERE id = 'K'");
-  assert.deepEqual(names(readQuestions(db, NOW)), [['clash', 'K']], '대답한 뒤에 날짜가 또 바뀌면 다시 묻는다');
+  assert.deepEqual(names(questionsOf(db)), [['clash', 'K']], '대답한 뒤에 날짜가 또 바뀌면 다시 묻는다');
   db.exec("UPDATE shows SET start_date = '2027-01-06', end_date = '2027-01-06' WHERE id = 'K'");
-  assert.deepEqual(readQuestions(db, NOW), [], 'KOPIS가 고치면 저절로 풀린다');
+  assert.deepEqual(questionsOf(db), [], 'KOPIS가 고치면 저절로 풀린다');
   db.exec("UPDATE openings SET venue = '벡스코' WHERE id = 'off'");
-  assert.deepEqual(names(readQuestions(db, NOW)), [['clash', 'K']], '날짜는 같은데 장소가 다르다');
+  assert.deepEqual(names(questionsOf(db)), [['clash', 'K']], '날짜는 같은데 장소가 다르다');
 });
 
-/** 대중음악 공연만 주는 KOPIS. list와 details를 바꿔 가며 쓴다. */
+/** 대중음악 공연만 주는 KOPIS. list와 details를 바꿔 가며 쓴다. edited는 지난번에 받은 뒤로 고친 공연 */
 function fakeKopis(list, details = {}) {
   const row = (r) => ({ start: '2027-01-10', venue: '벡스코', area: '부산광역시', openRun: false, ...r, end: r.end ?? r.start ?? '2027-01-10' });
-  const kopis = { pause: 0, asked: [], list, details };
+  const kopis = { pause: 0, asked: [], list, details, edited: [] };
   kopis.listRanks = async () => [];
-  kopis.listShows = async (key, field) => (field === 'music' ? kopis.list.map(row) : []);
+  kopis.listShows = async (key, field, today, days, { after } = {}) => (field === 'music' ? kopis.list.filter((r) => !after || kopis.edited.includes(r.id)).map(row) : []);
   kopis.getShow = async (key, id) => {
     kopis.asked.push(id);
     if (kopis.details[id] === null) return null;
@@ -208,35 +210,92 @@ test('날짜, 시각, 장소가 바뀌면 적어 두고, 장소를 더 자세히
   kopis.details.A = { venue: '사직실내체육관', times: '일요일(18:00)' };
   await run(2);
   assert.deepEqual(changes(), [['날짜', '1.10(일)', '1.17(일)'], ['시각', '17:00', '18:00'], ['장소', '벡스코 오디토리움', '사직실내체육관']], '날짜가 바뀌면 나머지도 바로 다시 읽는다');
+  kopis.details.A = { venue: '사직실내체육관', times: '일요일(19:00)' };
   await run(3);
   assert.equal(changes().length, 3);
+  kopis.edited = ['A'];
+  await run(6);
+  assert.deepEqual(changes().at(-1), ['시각', '18:00', '19:00'], '시각만 바뀌어도 KOPIS가 고쳤다고 하면 바로 다시 읽는다');
 });
 
-test('이미 알린 공연이 목록에서 빠지면 KOPIS에 물어보고, 정말 없으면 취소됐는지 사람에게 묻는다', async (t) => {
+test('이미 알린 공연이 KOPIS에서 사라지면 한 번 더 확인한 뒤에 알리고, 다른 번호로 다시 올라왔으면 그 공연으로 잇는다', async (t) => {
   const { db, x, account, run, round } = await setup(t);
   addShow(db, 'gone', '아이브 콘서트 [부산]');
   addShow(db, 'late', '아이브 콘서트 [서울]', { start: '2027-01-11', venue: '고척스카이돔' });
+  addShow(db, 'moved', '아이브 콘서트 [대구]', { start: '2027-01-12', venue: '엑스코 컨벤션홀' });
   await run();
-  assert.deepEqual(facts(db).map((f) => [f.id, f.name, f.facts.날짜]), [['gone', 'IVE', '1.10(일)'], ['late', 'IVE', '1.11(월)']]);
+  assert.deepEqual(facts(db).map((f) => [f.id, f.name, f.facts.날짜]), [['gone', 'IVE', '1.10(일)'], ['late', 'IVE', '1.11(월)'], ['moved', 'IVE', '1.12(화)']]);
   addShow(db, 'quiet', '세븐틴 콘서트');
 
-  const kopis = fakeKopis([{ id: 'new', title: '에스파 콘서트' }], { gone: null, late: { title: '아이브 콘서트 [서울]', start: '2027-08-01', end: '2027-08-01', venue: '고척스카이돔' } });
-  await collect({ db, secrets: KEYS, now: at('2026-12-29 15:00'), kopis, sites: {} });
-  assert.deepEqual(kopis.asked, ['gone', 'late', 'new'], '알리지 않은 공연은 묻지 않고 지운다');
-  assert.deepEqual(db.prepare('SELECT id, start_date FROM shows ORDER BY id').all().map((s) => Object.values(s)), [['late', '2027-08-01'], ['new', '2027-01-10']], '멀리 밀린 공연은 새 날짜로 남긴다');
-  assert.deepEqual(names(readQuestions(db, NOW)), [['gone', 'gone']]);
+  const kopis = fakeKopis([{ id: 'new', title: '에스파 콘서트' }, { id: 'again', title: '아이브 콘서트 [대구]', start: '2027-01-12', venue: '엑스코' }],
+    { gone: null, moved: null, late: { title: '아이브 콘서트 [서울]', start: '2027-08-01', end: '2027-08-01', venue: '고척스카이돔' } });
+  const take = async (time) => { kopis.asked = []; await collect({ db, secrets: KEYS, now: at(time), kopis, sites: {} }); return kopis.asked; };
+  assert.deepEqual(await take('2026-12-29 15:00'), ['gone', 'late', 'moved', 'new', 'again'], '알리지 않은 공연은 묻지 않고 지운다');
+  assert.deepEqual(db.prepare('SELECT id, start_date FROM shows ORDER BY id').all().map((s) => Object.values(s)), [['again', '2027-01-12'], ['gone', '2027-01-10'], ['late', '2027-08-01'], ['new', '2027-01-10']], '멀리 밀린 공연은 새 날짜로 남긴다');
+  assert.deepEqual([facts(db).map((f) => f.id), JSON.parse(lastPost(db).items)], [['gone', 'late', 'again'], ['gone', 'late', 'moved', 'again']]);
+  assert.deepEqual([[...readDoubts(db).stopped], questionsOf(db)], [['gone'], []], '글에는 쓰지 않지만 묻지도 않는다');
 
   saveAccount(db, account, { times: ['12:00'] });
   await round('2026-12-29 16:00');
-  assert.equal(x.posts.at(-1).text, '📢 일정이 바뀌었어요\n\n아이브 콘서트 [서울]\n날짜 1.11(월) → 8.1(일)\n\n자료 KOPIS', '사라진 공연은 대답하기 전에 알리지 않는다');
+  assert.equal(x.posts.at(-1).text, '📢 일정이 바뀌었어요\n\n아이브 콘서트 [서울]\n날짜 1.11(월) → 8.1(일)\n\n자료 KOPIS', '한 번 안 보인 것으로는 알리지 않는다');
   const sent = x.posts.length;
-  answerTo(db, { key: 'gone:gone', answer: 'off' }, NOW);
-  await round('2026-12-29 17:00');
+  assert.equal((await take('2026-12-29 18:00'))[0], 'gone');
   await round('2026-12-29 18:00');
+  await round('2026-12-29 19:00');
   assert.equal(x.posts.length, sent + 1);
-  assert.equal(x.posts.at(-1).text, '📢 취소된 공연이 있어요\n\n아이브 콘서트 [부산]\n1.10(일) 벡스코 오디토리움 취소\n\n자료 KOPIS');
+  assert.equal(x.posts.at(-1).text, '📢 일정에서 빠진 공연이 있어요\n\n아이브 콘서트 [부산]\n1.10(일) 벡스코 오디토리움 일정에서 빠짐\n\n취소나 연기일 수 있으니 예매처에서 확인해 주세요\n자료 KOPIS');
   assert.equal(x.posts.at(-1).reply.in_reply_to_tweet_id, x.posts[0].id);
-  assert.deepEqual(readQuestions(db, NOW), []);
+  assert.ok(!(await take('2026-12-29 21:00')).includes('gone'), '내려간 것을 확인한 공연은 더 묻지 않는다');
+  kopis.list.push({ id: 'gone', title: '아이브 콘서트 [부산]' });
+  await take('2026-12-30 09:00');
+  assert.deepEqual([...readDoubts(db).stopped], [], '다시 올라오면 전처럼 쓴다');
+});
+
+/** 뉴스 하나만 주는 곳. lines는 그 기사를 열었을 때의 글 */
+const newsOf = (title, lines, url = 'https://n.test/1') => ({
+  news: { name: '연예 뉴스', read: { pause: 0, listNews: async () => ({ rows: [{ title, url, written: '2026-12-29', source: '어느신문 보도' }], missed: [] }), readNews: async () => lines } },
+});
+
+test('뉴스에서 미뤄진 것을 알게 되면 알린 글에 댓글을 달고, 새 날짜가 나오면 그것도 알린다', async (t) => {
+  const { db, x, account, run, round } = await setup(t);
+  addShow(db, 'A', '아이브 콘서트');
+  await run();
+  saveAccount(db, account, { times: ['12:00'] });
+  addOpening(db, 'T', '아이브 콘서트', { when: '1.10(일)' });
+  await collect({ db, secrets: {}, shows: false, now: at('2026-12-29 18:00'), sites: newsOf('아이브 부산 콘서트 연기', ['오는 1월 10일 벡스코에서 열릴 예정이던 공연이 미뤄졌다.']) });
+  assert.deepEqual([[...readDoubts(db).stopped], questionsOf(db)], [['A', 'T'], []], '그 공연의 티켓 소식도 멈춘다');
+  await round('2026-12-29 18:00');
+  await round('2026-12-29 19:00');
+  assert.equal(x.posts.length, 2);
+  assert.equal(x.posts[1].text, '📢 미뤄진 공연이 있어요\n\n아이브 콘서트\n1.10(일) 벡스코 오디토리움 연기\n\n예매한 표는 예매처 안내를 확인해 주세요\n출처 어느신문 보도 12.29');
+  assert.equal(x.posts[1].reply.in_reply_to_tweet_id, x.posts[0].id);
+
+  db.exec("UPDATE shows SET start_date = '2027-03-14', end_date = '2027-03-14' WHERE id = 'A'");
+  await round('2026-12-29 20:00');
+  assert.equal(x.posts.at(-1).text, '📢 일정이 바뀌었어요\n\n아이브 콘서트\n날짜 1.10(일) → 3.14(일)\n\n자료 KOPIS');
+  assert.deepEqual([[...readDoubts(db).stopped], facts(db)[0].said], [[], undefined]);
+});
+
+test('어느 공연의 취소인지 모르면 멈추고 묻고, 스스로 찾은 취소도 아니라고 하면 푼다', async (t) => {
+  const { db, x, account, run, round } = await setup(t);
+  addShow(db, 'A', '아이브 콘서트 [부산]');
+  addShow(db, 'B', '아이브 콘서트 [울산]', { start: '2027-01-17', venue: '울산문화예술회관' });
+  await run();
+  saveAccount(db, account, { times: ['12:00'] });
+  await collect({ db, secrets: {}, shows: false, now: at('2026-12-29 18:00'), sites: newsOf('아이브 콘서트 취소', []) });
+  assert.deepEqual(names(questionsOf(db)), [['gone', 'A'], ['gone', 'B']]);
+  answerTo(db, { key: 'gone:A', answer: 'on' }, at('2026-12-29 18:10'));
+  answerTo(db, { key: 'gone:B', answer: 'off' }, at('2026-12-29 18:10'));
+  await round('2026-12-29 19:00');
+  assert.match(x.posts.at(-1).text, /^📢 취소된 공연이 있어요\n\n아이브 콘서트 \[울산\]\n1\.17\(일\) 울산문화예술회관 취소\n\n환불은 예매처 안내를 확인해 주세요\n출처 어느신문 보도 12\.29$/);
+  assert.deepEqual([...readDoubts(db).stopped], ['B']);
+
+  await collect({ db, secrets: {}, shows: false, now: at('2026-12-30 09:00'), sites: newsOf('아이브, 1월 10일 부산 콘서트 취소', [], 'https://n.test/2') });
+  assert.match(questionsOf(db)[0].why, /^그대로 열린다고 대답한 뒤에/);
+  answerTo(db, { key: 'gone:A', answer: 'off' }, at('2026-12-30 09:10'));
+  assert.deepEqual([...readDoubts(db).stopped], ['A', 'B']);
+  answerTo(db, { key: 'gone:A', answer: 'on' }, at('2026-12-30 09:20'));
+  assert.deepEqual([...readDoubts(db).stopped], ['B'], '이미 취소로 본 공연도 풀 수 있다');
 });
 
 test('의심스러운 공연은 대답할 때까지 건너뛰고, 그날 글은 다음 소식으로 올린다', async (t) => {
@@ -289,21 +348,6 @@ test('올리기 직전에 KOPIS가 답하지 않아도 전에 읽은 대로 올�
   assert.equal(asked.length, 4);
 });
 
-test('티켓 소식도 올리기 직전에 그 예매처에서 다시 읽고, 안 읽히면 전에 읽은 대로 올린다', async (t) => {
-  const { db, run } = await setup(t, { live: false });
-  addOpening(db, 'T', '아이브 콘서트', { listed: at('2026-12-29 02:00') });
-  const asked = [];
-  const down = async ({ name, again }) => { asked.push([name, again]); throw new RemoteError('YES24에 응답이 없어요.', { retry: true }); };
-  await run({ notices: down });
-  assert.match(lastPost(db).main_text, /12\.30\(수\) 20:00/);
-  assert.deepEqual(asked, [['YES24', ['T']]], '안 읽힌 곳을 되풀이해서 묻지 않는다');
-  assert.deepEqual(facts(db).map((f) => [f.kind, f.until, f.facts]), [['open', '2026-12-30 20:00', { 선예매: '', '티켓 오픈': '12.30(수) 20:00' }]]);
-
-  db.exec('DELETE FROM posts');
-  await run({ notices: async ({ now }) => { db.prepare("UPDATE openings SET open_at = '2026-12-30 14:00', listed_at = ?").run(now.toISOString()); } });
-  assert.match(lastPost(db).main_text, /12\.30\(수\) 14:00/);
-});
-
 test('이미 올린 글의 일정이 바뀌면 그 글에 댓글로 한 번만 알린다', async (t) => {
   const { db, x, round } = await setup(t);
   addShow(db, 'A', '아이브 콘서트', { times: '일요일(17:00)' });
@@ -330,6 +374,7 @@ test('티켓이 열리는 시각이 바뀌어도 알리고, 이미 열린 티켓
   const { db, x, round } = await setup(t);
   addOpening(db, 'T', '아이브 콘서트');
   await round('2026-12-29 12:00');
+  assert.deepEqual(facts(db).map((f) => [f.kind, f.until, f.facts]), [['open', '2026-12-30 20:00', { 선예매: '', '티켓 오픈': '12.30(수) 20:00' }]]);
   db.exec("UPDATE openings SET open_at = '2026-12-31 14:00'");
   await round('2026-12-30 21:00');
   assert.equal(x.posts.filter((p) => p.text.startsWith('📢')).length, 0, '알린 시각이 이미 지났다');
@@ -388,6 +433,12 @@ test('바로잡는 댓글은 글자 수 안에 들어오고, 못 실은 것은 �
   const { text, shown } = composeFix(news);
   assert.ok(weight(text) <= X_LIMIT && shown.length > 0 && shown.length < news.length, text);
   assert.equal(looksLikeUrl(text), false);
-  assert.match(composeFix([{ ...news[0], off: true }, news[1]]).text, /^📢 일정이 바뀌었어요\n\n.+\n1\.10\(일\) 벡스코 오디토리움 취소\n/);
-  assert.match(composeFix([{ ...news[0], off: true, facts: { 날짜: '1.10(일)' } }]).text, /^📢 취소된 공연이 있어요\n\n.+\n1\.10\(일\) 취소\n/, '한 달 모음에는 장소를 적지 않는다');
+  const cancel = { how: 'off', source: 'KOPIS', written: null };
+  const [first, second] = news.map((item) => ({ ...item, title: '아이브 콘서트' }));
+  const mixed = composeFix([{ ...first, cancel }, second]);
+  assert.equal(mixed.shown.length, 2);
+  assert.match(mixed.text, /^📢 일정이 바뀌었어요\n\n아이브 콘서트\n1\.10\(일\) 벡스코 오디토리움 취소\n\n아이브 콘서트\n날짜 1\.10\(일\) → 1\.17\(일\)\n장소 .+\n\n환불은 예매처 안내를 확인해 주세요\n자료 KOPIS$/);
+  assert.match(composeFix([{ ...news[0], cancel, facts: { 날짜: '1.10(일)' } }]).text, /^📢 취소된 공연이 있어요\n\n.+\n1\.10\(일\) 취소\n/, '한 달 모음에는 장소를 적지 않는다');
+  const ticket = { kind: 'open', id: 't', title: '아이브 콘서트', facts: { 선예매: '', '티켓 오픈': '12.30(수) 20:00' }, cancel: { ...cancel, source: 'LG아트센터 공지', written: '2026-12-28' } };
+  assert.equal(composeFix([ticket]).text, '📢 취소된 공연이 있어요\n\n아이브 콘서트\n12.30(수) 20:00에 티켓이 열릴 예정이던 공연이에요\n\n환불은 예매처 안내를 확인해 주세요\n출처 LG아트센터 공지 12.28');
 });

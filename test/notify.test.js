@@ -12,9 +12,9 @@ import { tempDb } from './helpers.js';
 test('올라가지 않은 글을 알리고, 같은 글을 다시 올리다 또 실패하면 알리지 않는다', async (t) => {
   const db = tempDb(t);
   loadAccounts(db).forEach(({ id }, i) => saveAccount(db, id, { mode: 'live', startedAt: '2026-12-29 11:00', resting: i > 1 }));
-  const deps = { publisher: () => ({}), collect: async () => {}, show: async () => null, notices: async () => {} };
+  const deps = { publisher: () => ({}), collect: async () => {}, show: async () => null };
   const news = async (time) => troubleNews(db, await runRound({ db, secrets: () => ({}), log: () => {}, now: () => fromKst(time), delays: [], deps }), fromKst(time));
-  const told = { title: '글 2개가 올라가지 않았어요', body: '아이돌, J-POP·해외 내한. X 계정 연결이 풀려서 올리지 않았어요. 설정에서 다시 연결해 주세요.' };
+  const told = { title: '글 2개가 올라가지 않았어요', body: '아이돌, J-POP·해외 내한. 계정 연결이 풀려서 올리지 않았어요. 설정에서 다시 연결해 주세요.' };
   assert.deepEqual(await news('2026-12-29 12:00'), told);
   assert.equal(await news('2026-12-29 13:00'), null);
   assert.deepEqual(await news('2026-12-30 12:00'), told, '다음 글도 실패하면 다시 알린다');
@@ -27,6 +27,9 @@ test('무엇이 어떻게 됐는지 알리고, 실제로 올리는 글을 먼저
   assert.equal(say(), null);
   assert.deepEqual(say(fail('아이돌')), { title: '‘아이돌’ 글이 올라가지 않았어요', body: 'X에 충전한 크레딧이 없어요.' });
   assert.equal(say(fail('아이돌', { result: 'reply_failed' })).title, '‘아이돌’ 글에 댓글을 달지 못했어요');
+  const partly = { result: 'reply_failed', error: Object.assign(new Error('Threads가 잠시 불안정해요.'), { missing: ['Threads'] }) };
+  assert.equal(say(fail('아이돌', partly)).title, '‘아이돌’ 글이 Threads에는 올라가지 않았어요');
+  assert.equal(say(fail('아이돌', partly), fail('트로트', partly)).title, '글 2개가 Threads에는 올라가지 않았어요');
   assert.equal(say(fail('아이돌', { result: 'reply_failed' }), fail('트로트')).title, '‘트로트’ 글이 올라가지 않았어요');
   assert.equal(say(fail('아이돌', { mode: 'test' })).title, '‘아이돌’ 시험 글을 만들지 못했어요');
   assert.equal(say(fail('아이돌', { mode: 'test' }), fail('트로트')).title, '‘트로트’ 글이 올라가지 않았어요');

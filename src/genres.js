@@ -50,7 +50,7 @@ const LEAD = /^(?:(?:제?\s?\d+\s?회|20\d{2}년?|\d{2}['’]|.*\spresents)\s+)+
 const TAIL = /\s*(?:(?:단독|전국\s?투어|정기|기념|연말|송년|신년|새해|앙코르|앵콜|내한)\s*)*(?:공연|콘서트|연주회|투어|concert|tour|live)(?:\s+in\s+.+)?$/i;
 const COUNT = /\s*(?:vol\.?\s?\d.*|(?:\d+|첫|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s?번째)$/i;
 const JUST_A_KIND = /^(?:재즈|힙합|트로트|트롯|클래식|뮤직)?\s?(?:콘서트|공연|페스티벌|페스타|음악회|연주회)$/;
-const plain = (text) => text.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ');
+const plain = (text) => text.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/(?<=\spresents)\s*[,:]/i, ' ');
 
 /** 제목에서 지역, 회차, 부제를 떼고 부를 이름만 남긴다. key가 있으면 그 말이 든 토막을 먼저 고른다. */
 function eventName(text, key) {

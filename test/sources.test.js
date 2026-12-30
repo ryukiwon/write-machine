@@ -11,7 +11,7 @@ import { parseShowDates, parseWhen, readOpenTimes, linesOf } from '../src/source
 import { SITES } from '../src/sources/sites.js';
 import { busanShowDay, pageData, parseBalconyDetail, parseBalconyList, parseArkoList, parseBusanList, parseLgList, parseSacDetail, parseSacList, parseSeenseeDetail, parseSeenseeList, parseSejongDetail, parseSejongList, parseSjacDetail, parseSjacList } from '../src/sources/venues.js';
 import { parseDetail, parseList } from '../src/sources/yes24.js';
-import { weekday } from '../src/time.js';
+import { fromKst, weekday } from '../src/time.js';
 import { tempDb } from './helpers.js';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
@@ -109,7 +109,7 @@ test('아티스트를 헷갈리지 않는다', (t) => {
   assert.equal(name('캣츠아이 첫 단독 내한공연'), 'KATSEYE');
   assert.equal(name('LiSA LIVE'), 'LiSA');
   assert.equal(name('캔들라이트: 방탄소년단 베스트'), null);
-  assert.equal(name('[취소] 아이유 콘서트'), null);
+  assert.equal(name('[취소] 아이유 콘서트'), '아이유', '취소된 공연도 누구의 것인지는 안다');
   assert.equal(matchArtist('새팀 콘서트', [makeArtist('새팀', 'idol')]).name, '새팀');
   // KOPIS에 실제로 올라온 제목들
   assert.equal(name('웬디 완더 내한공연 (THE HOUSE OF Wendy Wander ASIA TOUR) [서울]'), '웬디 완더');
@@ -160,12 +160,13 @@ test('모르는 이름의 공연은 제목과 KOPIS 표시로 장르를 가린�
     ['7080 추억의 콘서트', 'retro', '7080 추억의 콘서트'],
     ['낯선 밴드 첫 단독 내한공연: FIRST TIME', 'world', '낯선 밴드'],
     ['낯선 밴드 [첫 내한]', 'world', '낯선 밴드'],
+    ['[취소] 광주힙합페스티벌', 'hiphop', '광주힙합페스티벌'], // 글에 쓰지 않는 것은 cancel.js가 정한다.
   ];
   for (const [title, category, name] of cases) assert.deepEqual(genre(title), [category, name], title);
 
   assert.deepEqual(genre('INDEX', { visit: 1, festival: 1 }), ['festival', 'INDEX']);
   assert.deepEqual(genre('TETRAPOD: Intermingle', { visit: 1 }), ['world', 'TETRAPOD']);
-  for (const title of ['TETRAPOD: Intermingle', '송년음악회: 아듀 2026 [영천]', '뮤지컬 배우 홍길동 콘서트', '홍길동 콘서트 with 오케스트라', '홍길동 팬 페스타', '어린이 재즈 콘서트', '[취소] 광주힙합페스티벌']) {
+  for (const title of ['TETRAPOD: Intermingle', '송년음악회: 아듀 2026 [영천]', '뮤지컬 배우 홍길동 콘서트', '홍길동 콘서트 with 오케스트라', '홍길동 팬 페스타', '어린이 재즈 콘서트']) {
     assert.equal(genre(title), null, title);
   }
 });
@@ -191,15 +192,15 @@ test('뮤지컬, 연극, 클래식은 KOPIS가 나눠 둔 장르를 믿고 이�
   for (const [title, field, category, name] of cases) assert.deepEqual(genre(title, field), [category, name], title);
   assert.equal(genre('빈 필하모닉 신년음악회 라이브 [고양] (영상화)', 'classic'), null);
   assert.equal(genre('[패키지] 성남시립교향악단 정기연주회 시즌권', 'classic'), null);
-  assert.equal(genre('[공연취소] 캣츠', 'musical'), null);
+  assert.deepEqual(genre('[공연취소] 캣츠', 'musical'), ['musical', '캣츠']);
 });
 
 /** 티켓 오픈 공지를 받는 곳이 하나일 때 */
 const oneSite = (read) => ({ yes24: { name: 'YES24', whole: true, read: { pause: 0, ...read } } });
 const noNotices = oneSite({ listOpenings: async () => [] });
 
-/** 대중음악 목록만 돌려주는 KOPIS */
-const musicOnly = (rows) => async (key, field) => (field === 'music' ? rows : []);
+/** 대중음악 목록만 돌려주는 KOPIS. 고친 공연을 물으면 없다고 한다. */
+const musicOnly = (rows) => async (key, field, today, days, { after } = {}) => (field === 'music' && !after ? rows : []);
 
 test('수집하면 사라진 공연은 지우고, 한쪽이 실패해도 나머지는 계속한다', async (t) => {
   const db = tempDb(t);
@@ -449,7 +450,9 @@ test('같은 예매 시스템을 쓰는 세 곳과 신시컴퍼니의 공지를 
     { ArticleID: 6, CategoryName: '대관', Title: '2차 수시대관 신청 오픈 안내', CreateDate: '2026-12-23' },
     { ArticleID: 7, CategoryName: '티켓', Title: '기획공연 [양인모 리사이틀 -부산 ] 공연 취소 안내', CreateDate: '2026.12.09' },
   ]);
-  assert.deepEqual(parseLgList(notices).map((r) => [r.id, r.title, r.written]), [['lgart-5', '연극 <두 번째 아이> 3차', '2026-12-11']]);
+  const [ticket, call, ...others] = parseLgList(notices);
+  assert.deepEqual([ticket.id, ticket.title, ticket.written, others.length], ['lgart-5', '연극 <두 번째 아이> 3차', '2026-12-11', 0]);
+  assert.deepEqual(call, { call: true, title: '기획공연 [양인모 리사이틀 -부산 ] 공연 취소 안내', written: '2026-12-09', url: 'https://www.lgart.com/community/ko/notice/7', venue: 'LG아트센터' }, '취소 공지는 제목만 넘긴다');
   const busan = ['2027년 1월 기획 공연 -"김선욱 베토벤 피아노 소나타 리사이틀" 티켓 오픈 공지', '기획공연 [오페라 갈라콘서트 (겨울) <마술피리>] 티켓 오픈 공지', '[김선욱 베토벤 피아노 소나타 리사이틀 ] 추가 좌석 오픈 안내'];
   assert.deepEqual(parseBusanList(page(busan.map((Title, i) => ({ ArticleID: i, CategoryName: '티켓', Title, CreateDate: '2026.12.28' })))).map((r) => r.title),
     ['김선욱 베토벤 피아노 소나타 리사이틀', '오페라 갈라콘서트 (겨울) <마술피리>', '김선욱 베토벤 피아노 소나타 리사이틀 추가 좌석']);
@@ -489,8 +492,8 @@ test('공지를 받는 곳은 저마다 따로 받고, 이미 읽은 공지는 �
   assert.deepEqual([status.yes24.count, status.yes24.matched, status.sac.ok, status.sejong], [2, 1, false, undefined]);
 
   opened.length = 0;
-  await run(5);
-  assert.deepEqual(opened, [], '하루 두 번쯤만 받는다');
+  await run(4);
+  assert.deepEqual(opened, [], '공연 일정을 받을 때마다 받지는 않는다');
   openAt = '2026-12-29 16:00';
   await run(11);
   assert.deepEqual(opened, ['l1', 'b1', 'b2'], '목록에 시각이 없는 곳은 바뀌었는지 다시 본다');
@@ -501,6 +504,22 @@ test('공지를 받는 곳은 저마다 따로 받고, 이미 읽은 공지는 �
   await run(40);
   assert.deepEqual(opened, ['b1', 'b2'], '이미 열린 티켓의 공지는 다시 열지 않는다');
   assert.deepEqual(saved().map((line) => line.split('|')[0]), ['l1', 'y2'], '목록을 모두 보여 주는 곳에서 사라진 공지는 지운다');
+});
+
+test('예매처와 공연장은 아침과 저녁에 한 번씩만 읽고, 이쪽 인터넷이 끊겼을 때만 곧 다시 읽는다', async (t) => {
+  const db = tempDb(t);
+  const asked = [];
+  let broken = {};
+  const site = (id) => ({ name: id, read: { pause: 0, listOpenings: async () => { asked.push(id); if (broken[id]) throw broken[id]; return []; } } });
+  const sites = { a: site('a'), b: site('b') };
+  const run = async (time) => { asked.length = 0; await collect({ db, secrets: {}, shows: false, now: fromKst(`2026-12-${time}`), sites }); return asked.join(''); };
+  assert.deepEqual([await run('28 08:30'), await run('28 09:00'), await run('28 12:00'), await run('28 17:59')], ['ab', 'ab', '', '']);
+  broken = { a: new RemoteError('a가 오류를 돌려줬어요 (403).', { status: 403 }) };
+  assert.deepEqual([await run('28 18:00'), await run('28 19:00'), await run('28 22:00')], ['ab', '', ''], '열리지 않은 곳도 다음 때까지 두드리지 않는다');
+  broken = { a: new RemoteError('a에 연결하지 못했어요.'), b: new RemoteError('b에 연결하지 못했어요.') };
+  assert.deepEqual([await run('29 09:00'), await run('29 09:10')], ['ab', '']);
+  broken = {};
+  assert.deepEqual([await run('29 10:00'), await run('29 11:00'), await run('29 23:00')], ['ab', '', 'ab']);
 });
 
 test('열리지 않은 공지는 한 번 더 열어 보고, 그래도 안 되면 알리고 다음 수집 때 다시 본다', async (t) => {
@@ -530,14 +549,11 @@ test('열리지 않은 공지는 한 번 더 열어 보고, 그래도 안 되면
   assert.deepEqual([status.sac.ok, status.sac.again, status.sejong.again], [true, ['s2'], ['j1']]);
 
   opened.length = 0;
-  status = await run(3);
-  assert.deepEqual(opened, ['s1', 's2', 's3', 'j1'], '다음 수집 때 바로 다시 본다');
+  status = await run(6);
+  assert.deepEqual(opened, ['s1', 's2', 's3', 'j1'], '저녁에 읽을 때 다시 본다');
   assert.deepEqual(saved(), ['j1 2026-12-29 14:00 2026-12-30 14:00', 's1 - 2026-12-30 16:00', 's2 - 2026-12-30 15:00']);
   assert.deepEqual([status.sac.again, status.sejong.again, status.sejong.note], [undefined, undefined, undefined]);
 
-  opened.length = 0;
-  await run(6);
-  assert.deepEqual(opened, [], '모두 열렸으면 다시 하루 두 번쯤만 받는다');
 });
 
 test('수집처의 이름은 그곳에서 읽은 공지의 이름과 같다', () => {

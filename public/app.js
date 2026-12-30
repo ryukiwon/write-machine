@@ -4,7 +4,7 @@ import { renderChecks } from './checks.js';
 import { renderPlan, showAccount } from './plan.js';
 import {
   $, $$, DAY, SAMPLE, accountOf, act, activeGenres, addDays, ask, avatar, call, commas, copy, el, icon, kind, kstStamp, labelOf, liveNote, money, monthDay, onChange, onSubmit, outLink, paint, painted,
-  person, picked, poll, press, pressed, range, segments, setTag, shortDay, state, svg, table, tag, thread, tight, tile, today, when,
+  person, picked, placeNames, placeUsers, poll, press, pressed, range, segments, setTag, shortDay, state, svg, table, tag, thread, tight, tile, today, when,
 } from './ui.js';
 
 const VIEWS = ['today', 'plan', 'checks', 'history', 'products', 'concerts', 'settings'];
@@ -23,7 +23,7 @@ const postState = (post) => ({
   running: ['warn', '올리는 중'],
   posted: post.mode === 'live' ? ['ok', '올렸어요'] : ['done', '시험 완료'],
   rested: ['', '쉬었어요'],
-  reply_failed: ['bad', '댓글 실패'],
+  reply_failed: ['bad', post.partly ? '한 곳 실패' : '댓글 실패'],
   failed: ['bad', '실패'],
 }[post.status]);
 
@@ -36,7 +36,7 @@ function renderToday() {
   const broken = posts.filter((p) => p.canRetry && p.at > since);
   const active = accounts.filter((a) => !a.resting);
   const live = active.filter((a) => a.mode === 'live');
-  const cut = live.filter((a) => !a.x);
+  const cut = live.filter((a) => !placeNames(a));
   const next = plan.find((e) => e.post);
   const together = next && plan.filter((e) => e.post && e.at === next.at);
   const nextIsLive = together?.some((e) => accountOf(e.account).mode === 'live');
@@ -44,14 +44,14 @@ function renderToday() {
 
   $('#today-title').textContent = running ? (running.mode === 'live' ? `${nameOf(running)}을 올리는 중이에요` : `${nameOf(running)}을 시험으로 만드는 중이에요`)
     : broken.length > 1 ? `글 ${broken.length}개가 제대로 올라가지 않았어요`
-      : broken.length ? (broken[0].status === 'failed' ? `${nameOf(broken[0])}이 올라가지 않았어요` : `${nameOf(broken[0])}은 올라갔는데 댓글이 빠졌어요`)
+      : broken.length ? (broken[0].status === 'failed' ? `${nameOf(broken[0])}이 올라가지 않았어요` : `${nameOf(broken[0])}은 ${broken[0].partly ? '한 곳에만 올라갔어요' : '올라갔는데 댓글이 빠졌어요'}`)
         : !automation.known ? '상태를 확인하고 있어요'
           : !automation.on ? '자동 게시가 꺼져 있어요'
             : !next ? '앞으로 올릴 글이 없어요'
               : `다음 ${nextIsLive ? '글' : '시험'}${together.length > 1 ? ` ${together.length}개는` : '은'} ${when(next.at)}에 ${nextIsLive ? '올라가요' : '돌아가요'}`;
-  const trouble = (running ?? broken[0])?.error ?? (cut.length && `‘${cut.map((a) => a.name).join('’, ‘')}’ 계정의 X 연결이 풀려서 올리지 못해요. 설정에서 다시 연결해 주세요.`);
-  $('#today-sub').textContent = trouble || (live.length ? `계정 ${live.length}개는 X에 실제로 올리고${active.length > live.length ? `, ${active.length - live.length}개는 시험으로 기록만 남겨요` : ' 있어요'}.`
-    : '모든 계정이 시험 모드예요. 글과 댓글을 만들어 기록만 남기고 X에는 보내지 않아요.') + (missed ? ` 제때 못 올린 글이 ${missed}개 있어서 이어서 올릴게요.` : '');
+  const trouble = (running ?? broken[0])?.error ?? (cut.length && `‘${cut.map((a) => a.name).join('’, ‘')}’ 계정의 연결이 풀려서 올리지 못해요. 설정에서 다시 연결해 주세요.`);
+  $('#today-sub').textContent = trouble || (live.length ? `계정 ${live.length}개는 실제로 올리고${active.length > live.length ? `, ${active.length - live.length}개는 시험으로 기록만 남겨요` : ' 있어요'}.`
+    : '모든 계정이 시험 모드예요. 글과 댓글을 만들어 기록만 남기고 실제로 보내지는 않아요.') + (missed ? ` 제때 못 올린 글이 ${missed}개 있어서 이어서 올릴게요.` : '');
   $('#today-sub').className = trouble && !running ? 'bad' : '';
 
   $('#stale').hidden = !automation.stale;
@@ -70,7 +70,7 @@ function renderToday() {
     const last = posts.find((p) => p.account === account.id);
     const failed = last && isBroken(last) && last.at > since;
     return [
-      el('td', {}, el('span', { className: 'person' }, avatar(account.name), el('span', {}, el('a', { href: `#settings/accounts/${account.id}`, className: 'plain' }, account.name), el('small', {}, account.x ? `@${account.x.username}` : 'X 연결 안 됨')))),
+      el('td', {}, el('span', { className: 'person' }, avatar(account.name), el('span', {}, el('a', { href: `#settings/accounts/${account.id}`, className: 'plain' }, account.name), el('small', {}, placeUsers(account) || '연결한 곳 없음')))),
       el('td', {}, mine ? el('a', { href: `#plan/${account.id}`, className: 'plain' }, mine.post.headline) : account.resting ? '쉬는 중이라 올리지 않아요' : '아직 알릴 소식이 없어요',
         mine && el('small', {}, when(mine.at) + (account.missed ? ` · 못 올린 글 ${account.missed}개` : ''))),
       tight(last?.status === 'running' ? tag('올리는 중', 'warn') : failed ? press('다시 시도', (button) => retry(button, last)) : stateTag(account)),
@@ -91,17 +91,17 @@ function renderToday() {
   renderSources();
 }
 
-/** 실패한 글을 다시 올린다. X에 실제로 나가는 경우에만 먼저 묻는다. */
+/** 실패한 글을 다시 올린다. 실제로 나가는 경우에만 먼저 묻는다. */
 async function retry(button, post) {
   const account = accountOf(post.account);
-  if (post.goesLive && account.x) {
-    const onlyReply = post.status === 'reply_failed';
+  if (post.goesLive && placeNames(account)) {
+    const onlyReply = post.status === 'reply_failed' && !post.partly;
     const ok = await ask({
-      title: onlyReply ? '빠진 댓글을 지금 달까요?' : 'X에 지금 올릴까요?',
+      title: onlyReply ? '빠진 댓글을 지금 달까요?' : post.partly ? '빠진 곳에 지금 올릴까요?' : '지금 올릴까요?',
       note: liveNote(account),
-      yes: onlyReply ? '댓글 달기' : 'X에 올리기',
+      yes: onlyReply ? '댓글 달기' : '올리기',
       content: post.resume ? thread(post, account, null)
-        : post.unsure ? '보내다 끊긴 글이라 X에 올라갔는지 먼저 확인해요. 올라가지 않았으면 지금 알맞은 공연을 새로 골라요.' : '올리기 직전에 가장 알맞은 공연을 골라요.',
+        : post.unsure ? '보내다 끊긴 글이라 올라갔는지 먼저 확인해요. 올라가지 않았으면 지금 알맞은 공연을 새로 골라요.' : '올리기 직전에 가장 알맞은 공연을 골라요.',
     });
     if (!ok) return;
   }
@@ -184,7 +184,7 @@ function renderTodo() {
   const todo = [
     ['KOPIS 키 넣기', connections.kopis, '#settings/kopis'],
     ['상품 링크 등록하기', counts.links > 0, '#products'],
-    ['X 계정 연결하기', accounts.some((a) => a.x), '#settings/accounts'],
+    ['X나 Threads에 연결하기', accounts.some((a) => placeNames(a)), '#settings/accounts'],
     ['실제 게시로 바꾸기', accounts.some((a) => a.mode === 'live'), '#settings/accounts'],
     ['자동 게시 켜기', automation.on || !automation.known, '#settings/auto'],
   ];
@@ -274,10 +274,14 @@ function renderSources() {
       info?.ok === false && el('small', { className: 'bad' }, info.error)));
     const shows = kopis?.at ? `공연 ${commas(counts.shows)}건 가운데 ${commas(counts.matched)}건을 글로 쓸 수 있어요.`
       : counts.samples ? `키를 넣기 전이라 예시 공연 ${counts.samples}건을 쓰고 있어요.` : '아직 받지 않았어요.';
+    const found = (site) => {
+      if (site.id === 'news') return `기사 ${commas(site.count)}건의 제목에서 취소 소식을 찾아봤어요.`;
+      return site.upcoming ? `앞으로 열릴 티켓이 ${site.upcoming}건 있어요.` : '앞으로 열릴 티켓이 아직 없어요.';
+    };
     return [
       source('database', 'KOPIS', shows, kopis, !kopis?.at),
-      ...sites.map((site) => source('ticket', outLink(site.url, site.name),
-        !site.on ? '받지 않도록 꺼 두었어요.' : !site.at ? '아직 받지 않았어요.' : site.upcoming ? `앞으로 열릴 티켓이 ${site.upcoming}건 있어요.` : '앞으로 열릴 티켓이 아직 없어요.', site, !site.on || !site.upcoming)),
+      ...sites.map((site) => source(site.id === 'news' ? 'ask' : 'ticket', site.url ? outLink(site.url, site.name) : site.name,
+        !site.on ? '받지 않도록 꺼 두었어요.' : !site.at ? '아직 받지 않았어요.' : found(site), site, !site.on || !(site.upcoming || (site.id === 'news' && site.at)))),
     ];
   });
 }
@@ -319,7 +323,7 @@ function renderHistory() {
       el('div', { className: 'feed-side' },
         post.mode === 'test' && isBroken(post) && tag('시험'),
         tag(text, color),
-        post.url && outLink(post.url, 'X에서 보기'),
+        post.links.map(({ name, url }) => outLink(url, `${name}에서 보기`)),
         post.canRetry && press('다시 시도', (button) => retry(button, post))));
   }) : el('li', { className: 'empty' }, el('div', {}, el('strong', {}, posts.length ? '여기에 맞는 글이 없어요' : '아직 만든 글이 없어요'), posts.length ? '다른 갈래를 골라 주세요.' : '위쪽의 ‘시험으로 돌려 보기’를 누르면 여기에 쌓여요.'))));
 }
@@ -359,7 +363,8 @@ function renderProducts() {
 /* ---------- 공연·티켓 ---------- */
 
 /** 모으기는 했지만 글에 쓰지 않는 까닭 */
-const doubt = ({ doubt: why }) => why && el('small', {}, why === 'waiting' ? '확인이 필요해서 아직 글에 쓰지 않아요. ' : '대답한 대로 글에 쓰지 않아요. ', el('a', { href: '#checks' }, '확인 필요에서 보기'));
+const DOUBTS = { cancelled: '취소됐거나 미뤄져서 글에 쓰지 않아요. ', waiting: '확인이 필요해서 아직 글에 쓰지 않아요. ', answered: '대답한 대로 글에 쓰지 않아요. ' };
+const doubt = ({ doubt: why }) => why && el('small', {}, ...(why === 'checking' ? ['KOPIS에서 사라져서 다시 확인하고 있어요. 그동안 글에 쓰지 않아요.'] : [DOUBTS[why], el('a', { href: '#checks' }, '확인 필요에서 보기')]));
 
 function renderConcerts() {
   const { counts, categoryNames } = state;
@@ -419,6 +424,9 @@ function openArtistForm() {
 
 /* ---------- 설정 ---------- */
 
+/** 켜고 끄는 설정 */
+const SWITCHES = ['extra', 'makeUp', 'talk', 'pictures'];
+
 function renderSettings() {
   const { settings, automation, connections, accounts } = state;
   const toggle = $('#auto-toggle');
@@ -430,10 +438,10 @@ function renderSettings() {
     ? `매일 ${times.join(', ')}에 계정마다 정해진 대로 올려요. 이 화면을 닫아도 돼요. ${more || '제시각에 못 하면 1시간 뒤와 3시간 뒤에 다시 챙겨요.'}`
     : 'Windows 작업 스케줄러에 등록해서 매일 정한 시각에 올려요. 절전 중이면 깨우고, 꺼져 있었다면 켜진 뒤에 올려요. 노트북은 충전기를 꽂아 두어야 깨어나요.';
   const form = $('#schedule-form').elements;
-  const saved = JSON.stringify([settings.extra, settings.makeUp, settings.dailyMax]);
+  const saved = JSON.stringify(settings);
   if (painted.get('more') !== saved) {
     painted.set('more', saved);
-    for (const name of ['extra', 'makeUp']) form[name].checked = settings[name];
+    for (const name of SWITCHES) form[name].checked = settings[name];
     form.dailyMax.value = settings.dailyMax;
   }
   paint('#sites', state.sites.map(({ id, on }) => [id, on]), () => state.sites.map(({ id, name, about, on }) => el('label', { className: 'check', title: about },
@@ -444,10 +452,11 @@ function renderSettings() {
     const { group } = keys.dataset;
     const filled = connections[group];
     const failed = group === 'kopis' && state.kopis?.ok === false;
-    setTag($('[data-state]', keys), !filled ? '연결 안 됨' : failed ? '확인 필요' : group === 'x' ? '저장됨' : '연결됨', !filled ? '' : failed ? 'bad' : 'ok');
+    setTag($('[data-state]', keys), !filled ? '연결 안 됨' : failed ? '확인 필요' : ['x', 'threads'].includes(group) ? '저장됨' : '연결됨', !filled ? '' : failed ? 'bad' : 'ok');
     for (const input of $$('input', keys)) input.placeholder = filled ? '저장돼 있어요. 바꿀 때만 다시 넣어 주세요.' : '';
   }
   $('#callback').textContent = connections.callback;
+  $('[name=threadsBack]').defaultValue = connections.threadsBack;
   renderAccounts();
 }
 
@@ -485,10 +494,10 @@ const runOk = $('#run-ok');
 async function previewNow() {
   const account = accountOf(Number(runAccount.value));
   const live = account.mode === 'live';
-  $('#run-note').textContent = !live ? '시험 모드라서 기록만 남고 X에는 올라가지 않아요.'
-    : !account.x ? 'X 계정 연결이 풀려 있어요. 설정에서 다시 연결해 주세요.'
+  $('#run-note').textContent = !live ? '시험 모드라서 기록만 남고 실제로 올라가지는 않아요.'
+    : !placeNames(account) ? '계정 연결이 풀려 있어요. 설정에서 다시 연결해 주세요.'
       : liveNote(account);
-  runOk.textContent = live ? 'X에 올리기' : '시험으로 돌려 보기';
+  runOk.textContent = live ? '올리기' : '시험으로 돌려 보기';
   runOk.disabled = true;
   $('#run-error').hidden = true;
   $('#run-post').replaceChildren(el('p', { className: 'empty' }, '올릴 글을 고르고 있어요.'));
@@ -496,7 +505,7 @@ async function previewNow() {
   if (!answer || Number(runAccount.value) !== account.id) return;
   $('#run-post').replaceChildren(answer.preview ? thread(answer.preview, account)
     : el('p', { className: 'empty' }, el('strong', {}, '지금은 알릴 소식이 없어요'), '새 소식이 들어오면 정해진 시각에 올라가요.'));
-  runOk.disabled = !answer.preview || (live && !account.x);
+  runOk.disabled = !answer.preview || (live && !placeNames(account));
 }
 
 $('#run').addEventListener('click', () => {
@@ -593,14 +602,14 @@ onSubmit($('#opening-form'), 'openings/add', values, '티켓 오픈을 넣었어
 onSubmit($('#artist-form'), 'artists/add', values, '아티스트를 추가하고 공연을 다시 분류했어요.', reset);
 onSubmit($('#schedule-form'), 'settings', (form) => ({
   sites: $$('input[name=site]:checked', form).map((i) => i.value),
-  extra: form.elements.extra.checked,
-  makeUp: form.elements.makeUp.checked,
+  ...Object.fromEntries(SWITCHES.map((name) => [name, form.elements[name].checked])),
   dailyMax: Number(form.elements.dailyMax.value),
 }), '저장했어요.');
 for (const form of $$('.keys')) {
-  onSubmit(form, 'keys', (f) => Object.fromEntries(Object.entries(values(f)).filter(([, v]) => v.trim())), form.dataset.group === 'x' ? '저장했어요. 이제 계정마다 연결해 주세요.' : '연결했어요.', (f) => {
+  const forApp = ['x', 'threads'].includes(form.dataset.group); // 앱의 값을 넣은 다음에는 계정마다 연결해야 한다.
+  onSubmit(form, 'keys', (f) => Object.fromEntries(Object.entries(values(f)).filter(([, v]) => v.trim())), forApp ? '저장했어요. 이제 계정마다 연결해 주세요.' : '연결했어요.', (f) => {
     f.reset();
-    if (f.dataset.group === 'x') location.hash = '#settings/accounts';
+    if (forApp) location.hash = '#settings/accounts';
   });
 }
 
@@ -611,6 +620,7 @@ $('#my-ip').addEventListener('click', async (e) => {
   copy(answer.myIp, '인터넷 주소를 복사했어요. 출발지 IP 칸에 붙여 넣어 주세요.');
 });
 $('#copy-callback').addEventListener('click', () => copy(state.connections.callback, '주소를 복사했어요. 앱의 Callback URL 칸에 붙여 넣어 주세요.'));
+$('#copy-back').addEventListener('click', () => copy($('[name=threadsBack]').value.trim(), '주소를 복사했어요. Meta 개발자 화면의 주소 칸 세 곳에 붙여 넣어 주세요.'));
 $('#sync').addEventListener('click', (e) => act(e.currentTarget, 'automation', { on: true }, '새 시각으로 맞췄어요.'));
 $('#openings-all').addEventListener('change', renderConcerts);
 $('#log-account').addEventListener('change', renderHistory);

@@ -1,0 +1,52 @@
+/* 일정 그림(card.js). 크기는 늘 1080×1350이고, 글자 크기는 칸에 꽉 차도록 그림 안에서 맞춘다. */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--paper); }
+body {
+  display: grid; grid-template: minmax(0, 1fr) 268px / 100%; width: 1080px; height: 1350px; overflow: hidden;
+  background: var(--paper); color: var(--ink); font: 800 46px/1.35 'Pretendard Variable', 'Malgun Gothic', sans-serif; word-break: keep-all; font-synthesis: none;
+}
+h1, b, footer strong { font-family: 'Black Han Sans', 'Pretendard Variable', 'Malgun Gothic', sans-serif; font-weight: 400; }
+em { font-style: normal; }
+ul, ol { list-style: none; }
+main { position: relative; display: flex; flex-direction: column; gap: 34px; padding: 74px 72px 64px; min-height: 0; }
+main > * { position: relative; }
+main > svg { position: absolute; inset: 0; width: 1080px; height: 1082px; fill: color-mix(in oklab, var(--paper) 78%, var(--ink)); }
+.many > svg { fill: color-mix(in oklab, var(--paper) 87%, var(--ink)); }
+h1 { flex: 1 1 0; min-height: 0; line-height: 1.08; text-wrap: balance; }
+h1, .one li b, footer strong { margin-left: -0.04em; } /* 이 글꼴은 글자 왼쪽이 조금 비어 있다. */
+.note { font-size: 42px; line-height: 1.35; }
+.place { font-size: 54px; line-height: 1.25; }
+
+.one ul { display: flex; flex-wrap: wrap; gap: 14px 44px; }
+.one li b { display: block; font-size: 176px; line-height: 0.95; }
+.one li span { font-size: 54px; line-height: 1.3; }
+.one .n3 b, .one .n4 b, .one .n5 b { font-size: 118px; }
+.one .n3 span, .one .n4 span, .one .n5 span { font-size: 42px; }
+
+.many h1 { flex: none; max-height: 300px; }
+.few h1 { max-height: 460px; }
+.many ol { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-content: space-evenly; gap: 0.35em 0.6em; line-height: 1.15; }
+.many li { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; }
+.many li p { grid-column: 2; }
+.many li strong { display: block; font-weight: 800; }
+.many ol:not(.wrap) li { white-space: nowrap; }
+.many li span { display: block; font-size: 0.62em; font-weight: 700; }
+.many small { font: 800 0.55em 'Pretendard Variable', 'Malgun Gothic', sans-serif; margin-left: 0.35em; }
+.many .flat p { display: flex; align-items: baseline; justify-content: space-between; gap: 0.6em; }
+.many .flat span { font-size: 0.8em; }
+.many .two { display: block; columns: 2; column-gap: 0.9em; }
+.many .two li { grid-template-columns: 4.1em minmax(0, 1fr); padding: 0.2em 0; break-inside: avoid; }
+.check { width: 0.9em; height: 0.9em; fill: none; stroke: currentColor; stroke-width: 4; vertical-align: -0.1em; }
+
+footer {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 48px; padding: 30px 72px 20px;
+  background: var(--ink); color: var(--paper);
+}
+footer::before { /* 뜯는 구멍과 양쪽 홈 */
+  content: ''; position: absolute; inset: -34px 0 auto; height: 68px;
+  background: radial-gradient(circle at 0 50%, #000 33px, #0000 34px), radial-gradient(circle at 100% 50%, #000 33px, #0000 34px),
+    radial-gradient(circle, var(--paper) 7px, #0000 8px) 50% 50% / 36px 68px;
+}
+footer strong { flex: 1 1 0; min-width: 0; line-height: 1.1; white-space: nowrap; }
+footer p { max-width: 610px; max-height: 100%; text-align: right; font-size: 42px; line-height: 1.35; }
+footer p span { display: block; text-wrap: balance; }

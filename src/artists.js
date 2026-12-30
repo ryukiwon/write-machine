@@ -17,7 +17,6 @@ const BEFORE_SUBTITLE = /^[^:]*(콘서트|concert|투어|tour|공연|라이브|l
 const NOT_ON_STAGE = /영상화|상영회|패키지|시즌권|어린이|가족극|가족\s?뮤지컬|캔들라이트|candlelight/i;
 // 이 말 뒤에 나오는 이름은 함께 나오는 손님이다. '크라잉넛 with 국카스텐'은 크라잉넛의 공연이다.
 export const GUESTS = /(?:^|\s)(?:with|feat\.?|ft\.?|게스트)\s/i;
-const CALLED_OFF = /(?<![가-힣])(?:(?:공연|일정|잠정)\s?)*(?:취소|연기)(?=[\s)\]]|$)/; // 연극 '생활연기'는 아니다.
 
 // 제목의 맨 앞(지역과 연도 다음), 또는 쉼표나 쌍점 바로 뒤
 const AT_HEAD = '(?<=^(?:\\[[^\\]]*\\]\\s*)?(?:\\d{4}년?\\s+)?|[:,]\\s*)';
@@ -92,17 +91,14 @@ function search(text, artists) {
   return { artist: best?.artist ?? null, blocked };
 }
 
-export const isCalledOff = (title) => CALLED_OFF.test(title.normalize('NFKC'));
-const isShow = (text) => !NOT_A_CONCERT.test(text) && !CALLED_OFF.test(text);
-
 export function matchArtist(title, artists) {
   const text = title.normalize('NFKC');
-  return isShow(text) ? search(text, artists).artist : null;
+  return NOT_A_CONCERT.test(text) ? null : search(text, artists).artist;
 }
 
 /** KOPIS가 뮤지컬(musical), 연극(play), 클래식(classic)으로 나눠 둔 공연. 장르는 그대로 믿고 이름만 찾는다. */
 function classifyField(text, field, artists) {
-  if (NOT_ON_STAGE.test(text) || CALLED_OFF.test(text)) return null;
+  if (NOT_ON_STAGE.test(text)) return null;
   // 가수와 이름이 같은 연주자가 많아서, 클래식에서는 연주자와 행사 이름만 찾는다.
   const players = field === 'classic' ? artists.filter(({ category }) => GENRES[category].plays || GENRES[category].events) : [];
   return search(text, players).artist ?? { category: field, name: fieldName(text, field) };
@@ -115,7 +111,7 @@ function classifyField(text, field, artists) {
 export function classify({ title, visit, festival, field = 'music' }, artists) {
   const text = title.normalize('NFKC');
   if (field !== 'music') return classifyField(text, field, artists);
-  if (!isShow(text)) return null;
+  if (NOT_A_CONCERT.test(text)) return null;
   const { artist, blocked } = search(text, artists);
   if (artist) return artist;
   const guess = blocked ? guessWork(text) : guessGenre(text, { visit: Boolean(visit), festival: Boolean(festival) });

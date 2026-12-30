@@ -1,7 +1,7 @@
-// 프로그램이 깨어날 때마다 하는 일. 계정을 차례로 돌며 올릴 차례인 글을 올리고, 댓글만 빠진 글에 댓글을 마저 단다.
+// 프로그램이 깨어날 때마다 하는 일. 계정을 차례로 돌며 올릴 차례인 글을 올리고, 댓글이나 한 곳이 빠진 글을 마저 올린다.
 // 마지막으로, 이미 올린 글의 일정이 바뀌었으면 그 글에 댓글로 알린다.
 import { getAccount, loadAccounts, rulesOf } from './accounts.js';
-import { getSettings } from './db.js';
+import { UNSURE } from './db.js';
 import { sendFixes, writeFixes } from './fixes.js';
 import { dropOldPins } from './pins.js';
 import { refresh, runSlot } from './pipeline.js';
@@ -37,16 +37,16 @@ export async function runRound({ db, secrets, log, now = () => new Date(), ...op
     }
   }
 
-  // 글만 올라가고 댓글이 빠진 것이 있으면 하루 안에는 다시 단다. 그사이 시험 모드로 바꿨으면 달지 않는다.
-  const since = new Date(now().getTime() - 24 * 3600000).toISOString();
-  for (const post of db.prepare("SELECT account, slot, mode FROM posts WHERE status = 'reply_failed' AND COALESCE(posted_at, created_at) > ?").all(since)) {
+  // 댓글이나 한 곳이 빠진 글은 하루 안에는 마저 올리고, 올라갔는지 모르는 곳이 남은 글은 7일까지 확인한다. 그사이 시험 모드로 바꿨으면 그대로 둔다.
+  const ago = (days) => new Date(now().getTime() - days * 24 * 3600000).toISOString();
+  for (const post of db.prepare(`SELECT account, slot, mode FROM posts WHERE status = 'reply_failed' AND COALESCE(posted_at, created_at) > CASE WHEN ${UNSURE} THEN ? ELSE ? END`).all(ago(7), ago(1))) {
     const account = getAccount(db, post.account);
-    if (account?.mode === post.mode && !account.resting && !tried.has(`${post.account} ${post.slot}`)) await run(account, post.slot, '댓글 다시 시도');
+    if (account?.mode === post.mode && !account.resting && !tried.has(`${post.account} ${post.slot}`)) await run(account, post.slot, '마저 올리기');
   }
 
   if (!tried.size) log('올릴 차례가 아니에요.');
-  // 지난번에 일정을 받지 못했으면 올릴 글이 없어도 다시 받는다.
-  if (getSettings(db).collect.kopis?.ok === false) await refresh({ db, secrets: secrets(), now: now(), collectFn: options.deps?.collect });
+  // 올릴 글이 없어도 새로 받을 때가 됐는지 본다. 그래야 새 공연과 바뀐 일정을 세 시간 안에 안다.
+  await refresh({ db, secrets: secrets(), now: now(), collectFn: options.deps?.collect }).catch((error) => log(`일정을 새로 받지 못했어요. ${error.message}`));
   writeFixes(db, now());
   await sendFixes({ db, secrets, log, now, deps: options.deps });
   dropOldPins(db, now());

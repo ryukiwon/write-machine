@@ -1,10 +1,13 @@
 // 이 PC에서만 열리는 대시보드 서버. 실행: node src/server.js [--open]
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname } from 'node:path';
+import { extname, join as pathOf } from 'node:path';
 import { MOST_ACCOUNTS, allTimes, getAccount, loadAccounts, putAccount, removeAccount, saveAccount } from './accounts.js';
 import { classify, loadArtists } from './artists.js';
+import { CARDS, cardHtml } from './card.js';
+import { channelsOf } from './channels.js';
 import { answerTo, takeBack } from './checks.js';
 import { collect, rematch } from './collect.js';
 import { getSettings, openDb, saveSettings } from './db.js';
@@ -12,19 +15,21 @@ import { UserError, need } from './errors.js';
 import { CATEGORIES } from './genres.js';
 import { closeStopped, runSlot } from './pipeline.js';
 import { unhide } from './pins.js';
-import { apiFor, local } from './platforms/connect.js';
+import { apiFor, connectThreads, local } from './platforms/connect.js';
+import { pictureHost } from './platforms/host.js';
+import { askThreads, finishThreads } from './platforms/threads.js';
 import { askPermission, connectAccount } from './platforms/x.js';
 import { addLink, checkCoupang, toMyLink } from './products.js';
 import { checkTimes, registered, turnOff, turnOn } from './schedule.js';
-import { filledGroups, KEY_GROUPS, loadSecrets, saveSecrets, saveXToken } from './secrets.js';
+import { filledGroups, KEY_GROUPS, loadSecrets, saveSecrets, saveThreadsToken, saveXToken } from './secrets.js';
 import { coupangLink } from './shops/coupang.js';
 import { createToss, myAddress } from './shops/toss.js';
 import { checkKey } from './sources/kopis.js';
-import { SITES } from './sources/sites.js';
+import { PLACES } from './sources/sites.js';
 import { readState, retryPlan } from './state.js';
 import { squeeze } from './text.js';
 import { hoursSince, kst, stamp } from './time.js';
-import { backToRule, chooseFor, editFor, hideAt, moveTo, postNow, restAt, topicChoices, writeFor } from './upcoming.js';
+import { backToRule, cardAt, chooseFor, editFor, hideAt, moveTo, postNow, restAt, topicChoices, writeFor } from './upcoming.js';
 
 const PORT = Number(process.env.PORT) || 4310;
 const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
@@ -47,6 +52,7 @@ let checked = false; // 그 시각들을 한 번이라도 읽었는지
 let collecting = null;
 let signIn = { account: null, note: '', error: '' }; // X 연결이 어디까지 됐는지. note는 연결하는 동안 보여 줄 말
 let asked = null; // X에 승인을 부탁해 둔 것. 돌아온 답이 이것과 맞을 때만 받는다.
+let askedThreads = null; // Threads에 승인을 부탁해 둔 것 { account, state }
 
 /* ---------- 자동 게시 ---------- */
 
@@ -78,7 +84,7 @@ async function handOver() {
 }
 const keepUp = async () => { if (automationNow().stale) await handOver(); };
 
-/* ---------- 계정과 X 연결 ---------- */
+/* ---------- 계정과 연결 ---------- */
 
 function accountOf(id) {
   const account = getAccount(db, id);
@@ -87,12 +93,17 @@ function accountOf(id) {
 }
 
 const notPosting = () => need(!db.prepare("SELECT 1 FROM posts WHERE status = 'running'").get(), '지금 올리는 중인 글이 있어요. 끝난 뒤에 다시 눌러 주세요.');
-const canPost = (account) => need(account.x, `먼저 설정에서 ‘${account.name}’ 계정에 X를 연결해 주세요.`);
+const canPost = (account) => need(channelsOf(account).length, `먼저 설정에서 ‘${account.name}’ 계정을 X나 Threads에 연결해 주세요.`);
 
-/** X 계정 하나는 한 계정에만 연결한다. token은 공식 API로 연결할 때만 있다. */
+/** X나 Threads 계정 하나는 한 계정에만 연결한다. */
+function onlyHere(id, place, name, user) {
+  const twin = loadAccounts(db).find((a) => a.id !== id && a[place]?.id === user.id);
+  need(!twin, `@${user.username} 계정은 이미 ‘${twin?.name}’에 연결돼 있어요. ${name}에서 다른 계정으로 로그인한 뒤 다시 연결해 주세요.`);
+}
+
+/** token은 공식 API로 연결할 때만 있다. */
 function join(id, via, x, token = null) {
-  const twin = loadAccounts(db).find((a) => a.id !== id && a.x?.id === x.id);
-  need(!twin, `@${x.username} 계정은 이미 ‘${twin?.name}’에 연결돼 있어요. X에서 다른 계정으로 로그인한 뒤 다시 연결해 주세요.`);
+  onlyHere(id, 'x', 'X', x);
   saveAccount(db, id, { via, x });
   saveXToken(id, token);
 }
@@ -117,16 +128,31 @@ async function finishConnect(params) {
   return id;
 }
 
-function disconnect(id) {
-  saveAccount(db, id, { x: null, mode: 'test' });
-  saveXToken(id, null);
+/** 연결한 곳이 하나도 남지 않으면 시험 모드로 바꾼다. */
+function disconnect(id, place = 'x') {
+  const others = channelsOf(accountOf(id)).filter((one) => one !== place);
+  saveAccount(db, id, { [place]: null, ...(!others.length && { mode: 'test' }) });
+  (place === 'x' ? saveXToken : saveThreadsToken)(id, null);
+}
+
+/** 연결한 곳마다 지금도 그 계정으로 들어가지는지 본다. 풀린 곳은 연결을 끊는다. */
+async function checkPlaces(account, secrets) {
+  const open = { x: () => account.via === 'api' && apiFor(account.id, secrets).me(), threads: () => connectThreads(account, secrets).me() };
+  for (const place of channelsOf(account)) {
+    try {
+      await open[place]();
+    } catch (error) {
+      if (error.reconnect) saveAccount(db, account.id, { [place]: null });
+      throw error;
+    }
+  }
 }
 
 /* ---------- 화면에서 누르는 것들 ---------- */
 
 /** 받지 않기로 한 곳의 티켓 소식은 글에도 쓰지 않는다. */
 function forgetSite(id) {
-  db.prepare('DELETE FROM openings WHERE site = ? AND manual = 0').run(SITES[id].name);
+  db.prepare('DELETE FROM openings WHERE site = ? AND manual = 0').run(PLACES[id].name);
   const { [id]: _, ...rest } = getSettings(db).collect;
   saveSettings(db, { collect: rest });
 }
@@ -149,15 +175,15 @@ const actions = {
   /** 모든 계정이 함께 쓰는 설정 */
   async settings(body) {
     const patch = {};
-    for (const name of ['extra', 'makeUp']) if (name in body) patch[name] = Boolean(body[name]);
+    for (const name of ['extra', 'makeUp', 'talk', 'pictures']) if (name in body) patch[name] = Boolean(body[name]);
     if ('dailyMax' in body) {
       const least = Math.max(...loadAccounts(db).map((a) => a.times.length));
       need(Number.isInteger(body.dailyMax) && body.dailyMax >= least && body.dailyMax <= MOST_A_DAY, `하루 최대 개수는 ${least}~${MOST_A_DAY}개로 정해 주세요.`);
       patch.dailyMax = body.dailyMax;
     }
     if (body.sites) {
-      need(Array.isArray(body.sites) && body.sites.every((id) => id in SITES), '티켓 소식을 받을 곳을 확인해 주세요.');
-      patch.sitesOff = Object.keys(SITES).filter((id) => !body.sites.includes(id));
+      need(Array.isArray(body.sites) && body.sites.every((id) => id in PLACES), '소식을 받을 곳을 확인해 주세요.');
+      patch.sitesOff = Object.keys(PLACES).filter((id) => !body.sites.includes(id));
     }
     saveSettings(db, patch);
     for (const id of patch.sitesOff ?? []) forgetSite(id);
@@ -189,12 +215,7 @@ const actions = {
       const secrets = loadSecrets();
       need(filledGroups(secrets).kopis, '실제로 올리려면 먼저 KOPIS 키를 넣어 주세요. 예시 공연은 게시하지 않아요.');
       canPost(account);
-      if (account.via === 'api') {
-        await apiFor(account.id, secrets).me().catch((error) => {
-          if (error.reconnect) saveAccount(db, account.id, { x: null });
-          throw error;
-        });
-      }
+      await checkPlaces(account, secrets);
     }
     // 실제 게시로 바꾸기 전의 글은 뒤늦게 이어서 올리지 않는다.
     if (mode !== account.mode) saveAccount(db, account.id, { mode, ...(mode === 'live' && { startedAt: stamp() }) });
@@ -216,6 +237,7 @@ const actions = {
     notPosting();
     removeAccount(db, account.id);
     saveXToken(account.id, null);
+    saveThreadsToken(account.id, null);
     local?.forget(account.id);
     await keepUp();
   },
@@ -227,12 +249,20 @@ const actions = {
     const secrets = { ...before, ...patch };
     const filled = filledGroups(secrets);
     need(groups.length && groups.every((group) => filled[group]), '빈칸 없이 모두 넣어 주세요.');
-    // 맞는 키인지 먼저 확인하고, 맞을 때만 저장한다. X 앱의 키는 계정을 연결할 때 X가 확인한다.
+    // 맞는 키인지 먼저 확인하고, 맞을 때만 저장한다. X와 Threads 앱의 키는 계정을 연결할 때 그쪽에서 확인한다.
     if (groups.includes('kopis')) await checkKey(secrets.kopisKey, kst().date);
     if (groups.includes('coupang')) await checkCoupang(db, secrets);
     if (groups.includes('toss')) {
       need(UUID.test(secrets.tossPublisherId), '회원 연동 ID가 아니에요. 토스 쉐어링크의 연동 → API 키 발급에서 다시 복사해 주세요.');
       await createToss({ ...secrets, tossToken: null }, { save: (token) => Object.assign(patch, token) }).check();
+    }
+    if (groups.includes('threads')) {
+      need(/^\d+$/.test(secrets.threadsAppId), 'Threads 앱 ID는 숫자로만 돼 있어요. 다시 복사해 주세요.');
+      need(URL.canParse(secrets.threadsBack) && /^https:\/\/(?!localhost\b)/.test(secrets.threadsBack), '돌아올 주소는 https로 시작해야 하고, localhost는 쓸 수 없어요.');
+    }
+    if (groups.includes('storage')) {
+      need(/^https:\/\/[\w-]+\.supabase\.co\/?$/.test(secrets.supabaseUrl), '프로젝트 주소는 https://…supabase.co 모양이에요. 다시 복사해 주세요.');
+      await pictureHost(secrets).ready();
     }
     if (groups.includes('x')) {
       patch.xClientSecret ??= ''; // 앱을 바꾸면 전에 쓰던 비밀 값도 버린다.
@@ -259,6 +289,30 @@ const actions = {
     notPosting();
     disconnect(account.id);
     if (account.via === 'local') local?.forget(account.id);
+  },
+
+  /** Threads의 승인 화면을 여는 주소. 승인하면 나온 주소를 사람이 붙여 넣고 threads/connect로 보낸다. */
+  'threads/ask'({ account: id }) {
+    const account = accountOf(id);
+    const secrets = loadSecrets();
+    need(filledGroups(secrets).threads, '먼저 Threads 앱의 값을 넣어 주세요.');
+    const { state, url } = askThreads(secrets);
+    askedThreads = { account: account.id, state };
+    return { url };
+  },
+  async 'threads/connect'({ account: id, pasted }) {
+    const account = accountOf(id);
+    const text = squeeze(pasted);
+    need(text, '승인한 뒤 주소창에 나온 주소를 붙여 넣어 주세요.');
+    const { token, threads } = await finishThreads(loadSecrets(), text, { state: askedThreads?.account === account.id ? askedThreads.state : null });
+    onlyHere(account.id, 'threads', 'Threads', threads);
+    saveThreadsToken(account.id, token);
+    saveAccount(db, account.id, { threads });
+    askedThreads = null;
+  },
+  'threads/disconnect'({ account: id }) {
+    notPosting();
+    disconnect(accountOf(id).id, 'threads');
   },
 
   collect() {
@@ -358,6 +412,27 @@ function serveFile(path, res) {
   return true;
 }
 
+/** 올린 글의 그림 */
+function servePicture(path, res) {
+  const name = /^\/cards\/(\d+\.png)$/.exec(path)?.[1];
+  let body;
+  try { body = readFileSync(pathOf(CARDS, name)); } catch { return false; }
+  res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+  res.end(body);
+  return true;
+}
+
+/** 앞으로 올릴 글의 그림. 이 화면 안에서만 열리고, 그림에 정해 둔 모양과 코드 말고는 아무것도 돌지 않는다. */
+function serveCard(query, res) {
+  const nonce = randomBytes(16).toString('base64');
+  const html = cardHtml(cardAt(db, Object.fromEntries(query)), { nonce });
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
+  });
+  res.end(html);
+}
+
 async function readJson(req) {
   let text = '';
   for await (const chunk of req) {
@@ -389,7 +464,8 @@ const server = createServer(async (req, res) => {
         res.writeHead(303, { Location: `/#settings/accounts/${id ?? ''}`, 'Referrer-Policy': 'no-referrer' });
         return res.end();
       }
-      return serveFile(pathname, res) || json(404, { error: '없는 주소예요.' });
+      if (pathname === '/card') return serveCard(searchParams, res);
+      return servePicture(pathname, res) || serveFile(pathname, res) || json(404, { error: '없는 주소예요.' });
     }
     const action = pathname.startsWith('/api/') && Object.hasOwn(actions, pathname.slice(5)) ? actions[pathname.slice(5)] : null;
     if (req.method !== 'POST' || !action) return json(404, { error: '없는 주소예요.' });

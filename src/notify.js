@@ -14,14 +14,16 @@ const OLD_HOURS = 24; // 새 일정을 이만큼 받지 못하면 알린다. 사
  */
 export function troubleNews(db, failures, now = new Date()) {
   const fresh = failures.filter((f) => !f.again);
-  // 급한 것부터: 올라가지 않은 글, 댓글만 빠진 글, 시험 글
+  // 급한 것부터: 올라가지 않은 글, 댓글이나 한 곳이 빠진 글, 시험 글
   const [told] = [fresh.filter((f) => f.mode === 'live' && f.result === 'failed'), fresh.filter((f) => f.mode === 'live'), fresh].filter((list) => list.length);
   if (told) {
     const [{ account, mode, result, error }] = told;
     const names = told.map((f) => f.account);
     const what = names.length === 1 ? `‘${account}’ ${mode === 'live' ? '' : '시험 '}글` : `${mode === 'live' ? '' : '시험 '}글 ${names.length}개`;
     const [subject, object] = names.length === 1 ? ['이', '을'] : ['가', '를'];
-    const title = mode !== 'live' ? `${what}${object} 만들지 못했어요` : result === 'failed' ? `${what}${subject} 올라가지 않았어요` : `${what}에 댓글을 달지 못했어요`;
+    const missing = [...new Set(told.flatMap((f) => f.error.missing ?? []))].join(', '); // 한 곳에만 올라갔을 때 빠진 곳
+    const title = mode !== 'live' ? `${what}${object} 만들지 못했어요` : result === 'failed' ? `${what}${subject} 올라가지 않았어요`
+      : missing ? `${what}${subject} ${missing}에는 올라가지 않았어요` : `${what}에 댓글을 달지 못했어요`;
     const who = names.length === 1 ? '' : `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` 외 ${names.length - 2}개 계정` : ''}. `;
     return { title, body: `${who}${error.message}${error.retry ? ' 나중에 다시 해 볼게요.' : ''}` };
   }

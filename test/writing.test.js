@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadArtists } from '../src/artists.js';
 import { loadSamples } from '../src/collect.js';
-import { DISCLOSURE, composeMain, composeReply, datesOf, shortArea, shortVenue, writeMain } from '../src/compose.js';
+import { DISCLOSURE, composeMain, composeReply, datesOf, writeMain } from '../src/compose.js';
 import { addLink, fillFromCoupang, goodsSearch, pickLinks } from '../src/products.js';
 import { X_LIMIT, weight } from '../src/text.js';
+import { shortArea, shortVenue } from '../src/venues.js';
 import { fakeApi, showOf, tempDb } from './helpers.js';
 
 const NOW = new Date('2026-12-28T00:00:00Z');

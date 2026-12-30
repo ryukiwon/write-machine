@@ -1,8 +1,9 @@
-// 티켓 오픈 소식을 받는 곳. 자동으로 읽는 것을 막는 곳은 넣지 않는다.
+// 하루에 두 번, 아침과 저녁에 읽는 곳(collect.js). 자동으로 읽는 것을 막는 곳은 넣지 않는다.
+import * as news from './news.js';
 import { arko, balcony, busan, lgart, sac, seensee, sejong, sjac } from './venues.js';
 import * as yes24 from './yes24.js';
 
-/** about: 화면에 적는 설명. url: 사람이 열어 볼 공지 주소. whole: 목록에 앞으로 열릴 티켓이 모두 있어서, 사라진 공지는 지워도 되는 곳 */
+/** 티켓 오픈 소식을 받는 예매처, 공연장, 제작사. about: 화면에 적는 설명. url: 사람이 열어 볼 공지 주소. whole: 목록에 앞으로 열릴 티켓이 모두 있어서, 사라진 공지는 지워도 되는 곳 */
 export const SITES = {
   yes24: { name: 'YES24', about: '콘서트, 뮤지컬, 연극, 클래식', url: 'https://ticket.yes24.com/New/Notice/NoticeMain.aspx', read: yes24, whole: true },
   sejong: { name: '세종문화회관', about: '뮤지컬, 연극, 콘서트', url: 'https://www.sejongpac.or.kr/portal/bbs/B0000049/list.do?menuNo=200440', read: sejong },
@@ -14,3 +15,6 @@ export const SITES = {
   balcony: { name: '클럽발코니', about: '클래식', url: 'https://www.clubbalcony.com/board/?db=gallery_2&cate=20', read: balcony },
   seensee: { name: '신시컴퍼니', about: '뮤지컬, 연극', url: 'https://www.iseensee.com/Home/Community/Notice.aspx', read: seensee },
 };
+
+/** 취소된 공연을 알아내려고 뉴스까지 더한 것 */
+export const PLACES = { ...SITES, news: { name: '연예 뉴스', about: `${news.FEEDS.map(({ name }) => name).join(', ')}에서 취소되거나 미뤄진 공연 찾기`, url: null, read: news } };

@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS openings (
 CREATE TABLE IF NOT EXISTS accounts (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, categories TEXT NOT NULL, times TEXT NOT NULL,
   mode TEXT NOT NULL DEFAULT 'test', resting INTEGER NOT NULL DEFAULT 0,
-  via TEXT NOT NULL DEFAULT 'api', x TEXT, started_at TEXT,
+  via TEXT NOT NULL DEFAULT 'api', x TEXT, threads TEXT, started_at TEXT, -- x와 threads는 연결한 계정
   created_at TEXT NOT NULL, removed INTEGER NOT NULL DEFAULT 0
 );
 
@@ -76,6 +76,9 @@ CREATE TABLE IF NOT EXISTS posts (
   steps TEXT NOT NULL DEFAULT '[]', cost REAL NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, posted_at TEXT,
   facts TEXT NOT NULL DEFAULT '[]', fixes TEXT NOT NULL DEFAULT '[]', -- 글에 적은 날짜와 장소, 바뀌었다고 알린 댓글(fixes.js)
+  picture TEXT, alt TEXT, -- 함께 올린 그림의 파일 이름과 설명(card.js)
+  written TEXT, -- 글을 쓴 날. ‘내일’이나 D-3 같은 말은 이날에만 맞다.
+  threads TEXT, -- Threads에 올린 글과 댓글. main_id, reply_id, send_key는 X의 것이다.
   UNIQUE (account, slot)
 );
 
@@ -85,19 +88,34 @@ CREATE TABLE IF NOT EXISTS changes (
   fact TEXT NOT NULL, old_value TEXT NOT NULL, new_value TEXT NOT NULL, at TEXT NOT NULL
 );
 
+-- 공연이 취소되거나 미뤄졌다는 소식(cancel.js). 공연이나 티켓(item) 하나에 하나다. sure가 0이면 이 공연의 이야기인지 확실하지 않다.
+CREATE TABLE IF NOT EXISTS cancels (
+  item TEXT PRIMARY KEY, how TEXT NOT NULL, -- off(취소), later(연기), gone(KOPIS에서 사라짐)
+  sure INTEGER NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', url TEXT, written TEXT,
+  days TEXT NOT NULL, at TEXT NOT NULL -- days는 소식을 적을 때의 공연 날짜. 달라졌으면 지난 소식이다.
+);
+
 -- 확인 필요 목록에 사람이 한 대답(checks.js). 같은 것을 다시 묻지 않으려고 적어 둔다.
 CREATE TABLE IF NOT EXISTS answers (
   key TEXT PRIMARY KEY, answer TEXT NOT NULL, about TEXT NOT NULL, created_at TEXT NOT NULL
 );
 `;
 
+/** 올라갔거나, 보내다 끊겨서 올라갔을 수도 있는 글을 고르는 조건. 보내는 중이라는 표시(send_key나 threads의 key)가 남은 글도 올린 글로 친다. */
+export const SENT = '(main_id IS NOT NULL OR send_key IS NOT NULL OR threads IS NOT NULL)';
+/** 그 가운데, 본문이 올라갔는지 아직 모르는 곳이 있는 글을 고르는 조건 */
+export const UNSURE = "((main_id IS NULL AND send_key IS NOT NULL) OR (json_extract(threads, '$.main') IS NULL AND json_extract(threads, '$.key') IS NOT NULL))";
+
 /** 모든 계정이 함께 쓰는 설정. 장르, 시각, 게시 방식, X 연결은 계정마다 따로다. */
 const DEFAULTS = {
   extra: false, // 정해진 시각 말고도 새 소식이 있으면 더 올릴지
   makeUp: true, // PC나 인터넷 문제로 못 올린 글을 나중에 이어서 올릴지
   dailyMax: 5, // 한 계정이 하루에 올리는 글. 정해진 시각의 글까지 더한 수
+  talk: true, // 가수 소개, 공연 이야기, 덕담을 글에 붙일지
+  pictures: true, // 일정 그림을 그려서 글과 함께 올릴지
   sitesOff: [], // 티켓 오픈 공지를 받지 않기로 한 곳(sources/sites.js의 이름)
   collect: {},
+  newsSeen: [], // 취소 소식을 찾느라 이미 열어 본 기사의 주소
   ranks: {}, // 분야별 지난주 예매 순위
   coupangCalls: [],
   coupangLinkCalls: [],

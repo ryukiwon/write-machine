@@ -1,6 +1,8 @@
 import { GENRES } from './genres.js';
-import { X_LIMIT, defuse, letters, looksLikeUrl, squeeze, weight } from './text.js';
+import { wordsFor } from './remarks.js';
+import { X_LIMIT, defuse, looksLikeUrl, squeeze, weight } from './text.js';
 import { WEEK, addDays, dayRange, daysBetween, monthDay, shortDay, weekday } from './time.js';
+import { shortArea, shortVenue, tidyVenue, whereIs } from './venues.js';
 
 // 공정위 지침에 맞춰 광고 표시는 상품이 나오는 글의 맨 앞에, 줄이지 않고 넣는다.
 export const DISCLOSURE = {
@@ -8,6 +10,7 @@ export const DISCLOSURE = {
   toss: '[광고] 토스쇼핑 쉐어링크 활동으로, 링크 구매 시 수수료를 지급받습니다.',
 };
 const POINTER = '준비물 링크는 댓글에 있어요 (광고)';
+const SONG_POINTER = '앨범과 준비물 링크는 댓글에 있어요 (광고)';
 const CREDIT = '자료 KOPIS';
 const NAME_LIMIT = 44;
 const LINE_NAME_LIMIT = 28;
@@ -27,31 +30,6 @@ const SITES = [
 ];
 export const siteName = (name) => SITES.find(([find]) => find.test(name))?.[1] ?? name;
 
-const AREAS = { 전남광주통합특별시: '전남광주', 충청북도: '충북', 충청남도: '충남', 경상북도: '경북', 경상남도: '경남' };
-export const shortArea = (area) => AREAS[area] ?? area.replace(/(특별시|광역시|특별자치시|특별자치도|도)$/, '');
-
-export function tidyVenue(venue) {
-  const name = squeeze(venue
-    .replace(/\s*\([A-Z ]+\)/g, '')
-    .replace(/^(\S+) \1(?= |$)/, '$1')
-    .replace(/^KBS스포츠월드\s*\(아레나\)\s*/, '')
-    .replace(/인스파이어 아레나$/, '인스파이어'));
-  // '아르코 꿈밭극장 아르코꿈밭극장'처럼 띄어쓰기만 다르게 두 번 적힌 이름은 한 번만 쓴다.
-  const words = name.split(' ');
-  const again = words.findIndex((_, i) => i > 0 && letters(words.slice(0, i).join('')) === letters(words.slice(i).join('')));
-  return again > 0 ? words.slice(0, again).join(' ') : name;
-}
-
-export function shortVenue(venue) {
-  return squeeze(tidyVenue(venue)
-    .replace(/\([^)]*\)/g, '')
-    .replace(/^올림픽공원\s+(?=\S)/, '')
-    .replace(/^네이버 아레나 앳 인스파이어/, '인스파이어 아레나')
-    .replace(/대학교/, '대')
-    .replace(/^((?:\S+\s)?\S*(?:문화회관|예술회관|예술의전당|아람누리|콘서트하우스|국립극장)|\S+아트센터)\s+\S.*$/, '$1')
-    .replace(/\s*(핸드볼경기장|주경기장|제\d전시장|\[[^\]]+\])$/, ''));
-}
-
 function eventType(title, category) {
   if (/팬\s?미팅|fan\s?-?meet/i.test(title)) return '팬미팅';
   if (/팬\s?콘|fan\s?-?con/i.test(title)) return '팬콘서트';
@@ -62,7 +40,7 @@ function eventType(title, category) {
 }
 
 /** '아이브 콘서트', '777 Festival', '뮤지컬 캣츠'. 이름이 이미 '페스티벌'이나 '파티'로 끝나면 덧붙이지 않는다. */
-function nameWithType({ artist: name, title, category }) {
+export function nameWithType({ artist: name, title, category }) {
   const { name: genre, stage } = GENRES[category];
   if (stage) return name.startsWith(genre) ? name : `${genre} ${name}`;
   return /(페스티벌|페스타|festival|festa|fes|콘서트|concert|공연|파티|party|라이브|live|음악회|연주회|독주회|독창회|리사이틀)$/i.test(name) ? name : `${name} ${eventType(title, category)}`;
@@ -118,6 +96,18 @@ function assemble(blocks) {
   return join();
 }
 
+/** 곁들이는 말(remarks.js)을 많이 넣은 것부터 써 보고, 글자 수에 맞는 첫 글을 쓴다. 말 때문에 공연 정보를 빼는 일은 없다. */
+const WORD_SETS = [['intro', 'remark', 'wish'], ['intro', 'remark'], ['intro', 'wish'], ['remark', 'wish'], ['intro'], ['remark'], ['wish']];
+function withWords(words, write) {
+  for (const use of words ? WORD_SETS : []) {
+    if (!use.every((key) => words[key])) continue;
+    const say = (key) => (use.includes(key) ? words[key] : '');
+    const text = write([say('intro'), say('remark')].filter(Boolean).join(' '), say('wish'));
+    if (text && weight(text) <= X_LIMIT) return text;
+  }
+  return write('', '');
+}
+
 export function clip(text, limit) {
   if (weight(text) <= limit) return text;
   let out = '';
@@ -131,7 +121,7 @@ export function clip(text, limit) {
 const cleanTitle = (title) => defuse(squeeze(title.replace(/\s+([)\]])/g, '$1')));
 
 /** 공연 하나. 새로 나왔으면(fresh) 그렇게 알리고, 한 달 안으로 다가왔으면 남은 날을 센다. */
-function showText({ show, fresh }, { artist, today, ads }) {
+function showText({ show, fresh }, { artist, today, ads, words }) {
   const headline = nameWithType(show);
   const { stage } = GENRES[show.category];
   const event = defuse(stage && !fresh && daysBetween(show.start_date, show.end_date) > 2 ? `${headline} 개막` : headline);
@@ -145,18 +135,23 @@ function showText({ show, fresh }, { artist, today, ads }) {
   const daily = datesOf(show)?.map((d) => `📅 ${shortDay(d.date)} ${d.times.join(', ')}`).join('\n');
   const range = `📅 ${dayRange(show.start_date, show.end_date)}`;
   const sites = [...new Set(show.booking.map((b) => defuse(siteName(b.name))))].slice(0, 3);
-  const write = (when, titleLimit) => assemble([
-    { text: `${mark} ${hook}`, rank: 0 },
-    { text: hook.includes(bare) ? '' : clip(title, titleLimit), rank: 0 },
-    { text: when, rank: 0 },
-    { text: `📍 ${clip(defuse(tidyVenue(show.venue)), 60)}`, rank: 0, tight: true },
-    { text: sites.length ? `🎫 ${sites.join(', ')}` : '', rank: 1, tight: true },
-    { text: ads ? POINTER : '', rank: 0 },
-    { text: CREDIT, rank: 0, tight: ads },
-    { text: hashtags(artist, show.category), rank: 2, tight: true },
-  ]);
+  const write = (when, titleLimit, lead = '', wish = '') => {
+    const talks = Boolean(lead || wish); // 말을 넣을 때는 예매처와 해시태그까지 다 들어가야 한다.
+    return assemble([
+      { text: `${mark} ${hook}`, rank: 0 },
+      { text: lead, rank: 0 },
+      { text: hook.includes(bare) ? '' : clip(title, titleLimit), rank: 0 },
+      { text: when, rank: 0 },
+      { text: `📍 ${clip(defuse(tidyVenue(show.venue)), 60)}`, rank: 0, tight: true },
+      { text: sites.length ? `🎫 ${sites.join(', ')}` : '', rank: talks ? 0 : 1, tight: true },
+      { text: wish, rank: 0 },
+      { text: ads ? POINTER : '', rank: 0 },
+      { text: CREDIT, rank: 0, tight: ads },
+      { text: hashtags(artist, show.category), rank: talks ? 0 : 2, tight: true },
+    ]);
+  };
   // 여러 날 하는 긴 제목의 공연은 날짜를 한 줄로 묶고, 그래도 넘치면 제목을 줄인다.
-  const text = write(daily ?? range, 90) ?? write(range, 90) ?? write(range, 40);
+  const text = withWords(words, (lead, wish) => write(daily ?? range, 90, lead, wish) ?? (lead || wish ? null : write(range, 90) ?? write(range, 40)));
   if (!text) throw tooLong();
   return { headline, text };
 }
@@ -164,14 +159,14 @@ function showText({ show, fresh }, { artist, today, ads }) {
 const byDate = (shows) => [...shows].sort((a, b) => a.start_date.localeCompare(b.start_date));
 
 /** 한 줄에 하나씩, 자리가 되는 만큼 앞에서부터 싣는다. 한 줄이 더 들어가면 해시태그를 뺀다. shown은 실은 것. more는 못 실은 것을 건수로 알리는 말 */
-function linesText({ head, rows, line, tail, tag, more = () => '' }) {
+function linesText({ head, rows, line, tail, tag, more = () => '', words }) {
   const tags = tag ? [tag, tag.split(' ')[0], ''] : [''];
   for (let count = rows.length; count > 0; count -= 1) {
     const shown = rows.slice(0, count);
-    const body = [head, '', ...shown.map(line), more(rows.length - count)].filter((part, i) => i < 2 || part);
+    const body = [...shown.map(line), more(rows.length - count)].filter(Boolean).join('\n');
     for (const last of tags) {
-      const text = [...body, '', ...tail, ...(last ? [last] : [])].join('\n');
-      if (weight(text) <= X_LIMIT) return { text, shown };
+      const write = (lead, wish) => [head, lead, body, wish, [...tail, last].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
+      if (weight(write('', '')) <= X_LIMIT) return { text: withWords(words, write), shown };
     }
   }
   throw tooLong();
@@ -179,9 +174,9 @@ function linesText({ head, rows, line, tail, tag, more = () => '' }) {
 
 const tailOf = (ads) => [...(ads ? [POINTER] : []), CREDIT];
 
-function listText({ headline, shows, tag }, { ads }) {
+function listText({ headline, shows, tag }, { ads, words }) {
   const stage = shows.every((show) => GENRES[show.category].stage);
-  return { headline, ...linesText({ head: `${stage ? '🎭' : '📅'} ${headline}`, rows: byDate(shows), line: showLine, tail: tailOf(ads), tag }) };
+  return { headline, ...linesText({ head: `${stage ? '🎭' : '📅'} ${headline}`, rows: byDate(shows), line: showLine, tail: tailOf(ads), tag, words }) };
 }
 
 /** 여러 주 이어지는 공연은 요일을 뺀다. '1.21–3.20' */
@@ -198,36 +193,43 @@ function showLine(show) {
 }
 
 /** 한 달 동안 내한하는 이름들. 이름을 많이 싣도록 장소는 적지 않는다. rest는 이 글에 싣지 못한 이름 수 */
-function monthText({ headline, shows, rest, tag }, { ads }) {
+function monthText({ headline, shows, rest, tag }, { ads, words }) {
   const line = (show) => `${shortDay(show.start_date)}${show.more || show.end_date > show.start_date ? '부터' : ''} ${clip(defuse(show.artist), LINE_NAME_LIMIT)}`;
   const more = (left) => (left + rest ? `외 ${left + rest}팀` : '');
-  return { headline, ...linesText({ head: `🌏 ${headline}`, rows: shows, line, tail: tailOf(ads), tag, more }) };
+  return { headline, ...linesText({ head: `🌏 ${headline}`, rows: shows, line, tail: tailOf(ads), tag, more, words }) };
 }
 
 /** 투어. 한 이름의 공연을 도시마다 한 줄씩. rest는 이 글에 싣지 못한 공연 수 */
-function tourText({ shows, category, fresh, rest = 0 }, { artist, ads }) {
+function tourText({ shows, category, fresh, rest = 0 }, { artist, ads, words }) {
   const headline = nameWithType(shows[0]);
-  const line = (show) => {
-    const area = shortArea(show.area);
-    const place = shortVenue(show.venue);
-    return `${shortRange(show.start_date, show.end_date)} ${defuse(area && !place.includes(area) ? `${area} · ${place}` : place)}`;
-  };
+  const line = (show) => `${shortRange(show.start_date, show.end_date)} ${defuse(whereIs(show, ' · '))}`;
   const head = fresh ? `📢 ${defuse(headline)} ${NEWS}` : `📅 ${defuse(headline)} 일정`;
   const more = (left) => (left + rest ? `외 ${left + rest}건` : '');
-  return { headline, ...linesText({ head, rows: shows, line, tail: tailOf(ads), tag: hashtags(artist, category), more }) };
+  return { headline, ...linesText({ head, rows: shows, line, tail: tailOf(ads), tag: hashtags(artist, category), more, words }) };
 }
 
 /** KOPIS 조건에 맞춰 센 기간과 기준을 적는다. */
-function rankText({ headline, ranks, from, to, tag }, { ads }) {
+function rankText({ headline, ranks, from, to, tag }, { ads, words }) {
   const line = (r) => `${r.rank}위 ${clip(defuse(r.name), LINE_NAME_LIMIT)} · ${monthDay(r.start)}${r.start === r.end ? '' : `–${monthDay(r.end)}`}${r.area ? ` ${shortArea(r.area)}` : ''}`;
   const basis = [`${CREDIT} · ${monthDay(from)}–${monthDay(to)} 발권 기준`, '전체 관객 수와 다를 수 있어요'];
-  return { headline, ...linesText({ head: `🏆 ${headline}`, rows: ranks, line, tail: [...(ads ? [POINTER] : []), ...basis], tag }) };
+  return { headline, ...linesText({ head: `🏆 ${headline}`, rows: ranks, line, tail: [...(ads ? [POINTER] : []), ...basis], tag, words }) };
 }
 
-function tipText({ headline, lines, tag }, { ads }) {
-  const text = [`🎒 ${headline}`, '', ...lines, '', ...(ads ? [POINTER] : []), tag].join('\n');
-  if (weight(text) > X_LIMIT) throw tooLong();
-  return { headline, text };
+function tipText({ headline, lines, tag }, { ads, words }) {
+  const write = (_, wish) => [`🎒 ${headline}`, lines.join('\n'), wish, [...(ads ? [POINTER] : []), tag].join('\n')].filter(Boolean).join('\n\n');
+  if (weight(write('', '')) > X_LIMIT) throw tooLong();
+  return { headline, text: withWords(words, write) };
+}
+
+/** 노래 추천. 앞으로 하는 공연이 있으면 날짜와 장소를 함께 적는다. */
+function songsText({ headline, intro, songs, shows: [next] }, { artist, ads, words }) {
+  const write = (_, wish) => [
+    `🎧 ${defuse(headline)}`, intro, songs.map((song) => `· ${defuse(song)}`).join('\n'),
+    next ? `다음 공연 ${dayRange(next.start_date, next.end_date)} ${defuse(whereIs(next))}` : '', wish,
+    [...(ads ? [SONG_POINTER] : []), ...(next ? [CREDIT] : []), hashtags(artist, artist?.category)].filter(Boolean).join('\n'),
+  ].filter(Boolean).join('\n\n');
+  if (weight(write('', '')) > X_LIMIT) throw tooLong();
+  return { headline, text: withWords(words, write) };
 }
 
 /** 티켓 하나. 선예매와 일반예매가 며칠 사이면 시각을 나란히 적는다. */
@@ -236,41 +238,58 @@ function openBlock({ times, sites, title }) {
   return `${lines.join('\n')} (${[...new Set(sites.map(siteName))].join(', ')})\n${clip(cleanTitle(title), 70)}`;
 }
 
-function openText({ headline, events }, { ads }) {
+function openText({ headline, events }, { ads, words }) {
   const days = [...new Set(events.map((e) => e.dayWord))].join('·');
   const blocks = events.map(openBlock);
-  const { showWhen, venue, sites } = events[0];
+  const { showWhen, venue, sites, artist, title, category } = events[0];
   // 공연 날짜를 모르면 장소만 적는다. 그 공연장에서 직접 파는 티켓이면 같은 이름을 되풀이하지 않는다.
   const about = clip(defuse(squeeze([showWhen, showWhen || !sites.includes(venue) ? venue : ''].filter(Boolean).join(' '))), 80);
   // 한 건이면 공연 날짜와 장소까지 적고, 자리가 모자라면 그것부터 뺀다. 여러 건이면 뒤의 것부터 뺀다.
   const tries = blocks.map((_, i) => ({ count: blocks.length - i, extra: '' }));
   if (blocks.length === 1 && about) tries.unshift({ count: 1, extra: `\n${showWhen ? '공연' : '장소'} ${about}` });
-  for (const { count, extra } of tries) {
-    const text = [
-      `🎫 ${days} 티켓 오픈`,
-      blocks.slice(0, count).join('\n\n') + extra,
+  // 한 건이면 첫 줄에 누구의 티켓인지 적는다. 이름이 길어서 넘치면 뺀다.
+  const plain = `🎫 ${days} 티켓 오픈`;
+  const named = blocks.length === 1 && category ? `🎫 ${days}, ${defuse(nameWithType({ artist, title, category }))} 티켓 오픈` : plain;
+  for (const { count, extra, head } of [...tries.map((t) => ({ ...t, head: named })), ...tries.map((t) => ({ ...t, head: plain }))]) {
+    const write = (lead, wish) => [
+      head, blocks.slice(0, count).join('\n\n') + extra, [lead, wish].filter(Boolean).join(' '),
       ['시각은 예매처 사정으로 바뀔 수 있어요', ...(ads ? [POINTER] : [])].join('\n'),
-    ].join('\n\n');
-    if (weight(text) <= X_LIMIT) return { headline, text, shown: events.slice(0, count) };
+    ].filter(Boolean).join('\n\n');
+    if (weight(write('', '')) <= X_LIMIT) return { headline, text: withWords(words, write), shown: events.slice(0, count) };
   }
   throw tooLong();
 }
 
+/** 취소(off), 연기(later), 까닭을 모르고 KOPIS에서 내려간 것(gone)을 알리는 말 */
+const CANCELLED = {
+  off: { head: '취소된 공연이 있어요', mark: '취소', tail: '환불은 예매처 안내를 확인해 주세요' },
+  later: { head: '미뤄진 공연이 있어요', mark: '연기', tail: '예매한 표는 예매처 안내를 확인해 주세요' },
+  gone: { head: '일정에서 빠진 공연이 있어요', mark: '일정에서 빠짐', tail: '취소나 연기일 수 있으니 예매처에서 확인해 주세요' },
+};
+const creditOf = ({ kind, cancel }) => {
+  if (!cancel) return kind === 'show' && CREDIT;
+  return cancel.source === 'KOPIS' ? CREDIT : `출처 ${cancel.source}${cancel.written ? ` ${monthDay(cancel.written)}` : ''}`;
+};
+
 /**
- * 이미 올린 글에 다는, 바뀐 것을 알리는 댓글. news는 공연이나 티켓마다 바뀐 것(changes)이고, off면 취소된 공연이다.
+ * 이미 올린 글에 다는, 바뀐 것을 알리는 댓글. news는 공연이나 티켓마다 바뀐 것(changes)이나 취소된 근거(cancel)다.
  * 자리가 모자라면 앞의 것부터 싣는다. shown은 실은 것
  */
 export function composeFix(news) {
   // 같은 건물에서 홀만 바뀌었으면 홀까지 적는다.
   const placesOf = (from, to) => [from, to].map(shortVenue(from) === shortVenue(to) ? tidyVenue : shortVenue);
-  const block = ({ title, off, facts, changes }) => [
-    clip(cleanTitle(title), 70),
-    ...(off ? [[facts.날짜, facts.장소 && shortVenue(facts.장소), '취소'].filter(Boolean).join(' ')] : changes.map(({ fact, from, to }) => `${fact} ${(fact === '장소' ? placesOf(from, to) : [from, to]).join(' → ')}`)),
-  ].map(defuse).join('\n');
+  const linesOf = ({ kind, cancel, facts, changes }) => {
+    if (!cancel) return changes.map(({ fact, from, to }) => `${fact} ${(fact === '장소' ? placesOf(from, to) : [from, to]).join(' → ')}`);
+    if (kind === 'open') return [`${facts['티켓 오픈'] || facts.선예매}에 티켓이 열릴 예정이던 공연이에요`];
+    return [[facts.날짜, facts.장소 && shortVenue(facts.장소), CANCELLED[cancel.how].mark].filter(Boolean).join(' ')];
+  };
+  const block = (item) => [clip(cleanTitle(item.title), 70), ...linesOf(item)].map(defuse).join('\n');
   for (let count = news.length; count > 0; count -= 1) {
     const shown = news.slice(0, count);
-    const head = shown.every((item) => item.off) ? '취소된 공연이 있어요' : shown.every((item) => item.kind === 'open') ? '티켓 오픈 시각이 바뀌었어요' : '일정이 바뀌었어요';
-    const text = [`📢 ${head}`, ...shown.map(block), ...(shown.some((item) => item.kind === 'show') ? [CREDIT] : [])].join('\n\n');
+    const [how, ...others] = new Set(shown.map((item) => item.cancel?.how));
+    const head = how && !others.length ? CANCELLED[how].head : shown.every((item) => item.kind === 'open' && !item.cancel) ? '티켓 오픈 시각이 바뀌었어요' : '일정이 바뀌었어요';
+    const notes = new Set([...shown.map((item) => item.cancel && CANCELLED[item.cancel.how].tail), ...shown.map(creditOf)].filter(Boolean));
+    const text = [`📢 ${head}`, ...shown.map(block), [...notes].join('\n')].filter(Boolean).join('\n\n');
     if (weight(text) <= X_LIMIT) return { text, shown };
   }
   throw tooLong();
@@ -285,24 +304,25 @@ const WRITERS = {
   month: monthText,
   rank: rankText,
   tip: tipText,
+  songs: songsText,
 };
 
 /** 글 하나에 다 들어가는 공연이나 티켓만. 남은 것은 다음 글에서 알린다. */
 export const whatFits = (topic, more) => WRITERS[topic.kind](topic, { ...more, ads: true }).shown;
 
-/** 글감(topic)을 본문으로 쓴다. artist는 해시태그에 쓸 아티스트, ads는 댓글에 상품 링크가 붙는지 */
-export function composeMain(topic, { artist, today, ads }) {
-  const { headline, text } = WRITERS[topic.kind](topic, { artist, today, ads });
+/** 글감(topic)을 본문으로 쓴다. artist는 해시태그에 쓸 아티스트, ads는 댓글에 상품 링크가 붙는지, turn은 곁들일 말의 차례(remarks.js의 turnOf)이고 없으면 말을 붙이지 않는다. */
+export function composeMain(topic, { artist, today, ads, turn = null }) {
+  const { headline, text } = WRITERS[topic.kind](topic, { artist, today, ads, words: turn === null ? null : wordsFor(topic, { today, turn }) });
   // 본문에는 링크를 넣지 않는다. X API로 올릴 때는 링크가 섞이면 요금이 13배가 된다.
   if (looksLikeUrl(text)) throw new WriteError('본문에 링크로 바뀔 수 있는 글자가 들어 있어요.');
   return { headline, text };
 }
 
 /** 실제로 나갈 본문. 사람이 고친 문구(text)가 있으면 그대로 쓰되, 댓글이 달리지 않으면 댓글을 가리키는 줄은 뺀다. */
-export function writeMain({ topic, text }, { artist, today, ads }) {
-  if (!text) return composeMain(topic, { artist, today, ads }).text;
+export function writeMain({ topic, text }, { artist, today, ads, turn }) {
+  if (!text) return composeMain(topic, { artist, today, ads, turn }).text;
   if (ads) return text;
-  return text.split('\n').filter((line) => line.trim() !== POINTER).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return text.split('\n').filter((line) => ![POINTER, SONG_POINTER].includes(line.trim())).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export function composeReply({ platform, links }) {

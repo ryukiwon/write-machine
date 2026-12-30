@@ -114,9 +114,9 @@ async function call(path, params, key) {
   }
 }
 
-/** 오늘부터 days일 안에 열리는 한 분야의 공연 목록. kids면 어린이 공연만 */
-export async function listShows(key, field, today, days, { kids = false, pause = 200 } = {}) {
-  const only = { shcate: FIELDS[field], ...(kids && { kidstate: 'Y' }) };
+/** 오늘부터 days일 안에 열리는 한 분야의 공연 목록. kids면 어린이 공연만, after가 있으면 그날부터 등록하거나 고친 것만 */
+export async function listShows(key, field, today, days, { kids = false, after = null, pause = 200 } = {}) {
+  const only = { shcate: FIELDS[field], ...(kids && { kidstate: 'Y' }), ...(after && { afterdate: compact(after) }) };
   const found = new Map();
   for (let offset = 0; offset < days; offset += WINDOW_DAYS) {
     const from = addDays(today, offset);

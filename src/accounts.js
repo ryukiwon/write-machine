@@ -9,17 +9,18 @@ export const MOST_ACCOUNTS = 10;
 
 /**
  * mode: 'test'는 기록만, 'live'는 실제 게시. resting: 쉬는 계정.
- * via: 올리는 길. 'api'는 X 공식 API, 'local'은 이 PC에만 있는 길(platforms/connect.js). x: 그 길로 연결한 X 계정. 비어 있으면 실제로 올리지 않는다.
+ * via: 올리는 길. 'api'는 X 공식 API, 'local'은 이 PC에만 있는 길(platforms/connect.js). x: 그 길로 연결한 X 계정. threads: 연결한 Threads 계정. 둘 다 비어 있으면 실제로 올리지 않는다.
  * startedAt: 이보다 앞선 시각의 글은 뒤늦게 올리지 않는다.
  */
 const read = (row) => ({
   id: row.id, name: row.name, categories: JSON.parse(row.categories), times: JSON.parse(row.times), mode: row.mode, resting: Boolean(row.resting),
-  via: row.via, x: row.x ? JSON.parse(row.x) : null, startedAt: row.started_at,
+  via: row.via, x: row.x ? JSON.parse(row.x) : null, threads: row.threads ? JSON.parse(row.threads) : null, startedAt: row.started_at,
 });
 const same = (value) => value;
+const json = (value) => (value ? JSON.stringify(value) : null);
 const COLUMNS = {
   name: ['name', same], categories: ['categories', JSON.stringify], times: ['times', JSON.stringify], mode: ['mode', same], resting: ['resting', Number],
-  via: ['via', same], x: ['x', (x) => (x ? JSON.stringify(x) : null)], startedAt: ['started_at', same], removed: ['removed', Number],
+  via: ['via', same], x: ['x', json], threads: ['threads', json], startedAt: ['started_at', same], removed: ['removed', Number],
 };
 
 export const loadAccounts = (db) => db.prepare('SELECT * FROM accounts WHERE removed = 0 ORDER BY id').all().map(read);
@@ -76,7 +77,7 @@ export function putAccount(db, { id, name, categories, times }, now = new Date()
 /** 기록에 이름이 남도록 표시만 한다. 정해 둔 글은 함께 지운다. */
 export function removeAccount(db, id) {
   transaction(db, () => {
-    saveAccount(db, id, { removed: true, categories: [], x: null });
+    saveAccount(db, id, { removed: true, categories: [], x: null, threads: null });
     db.prepare('DELETE FROM pins WHERE account = ?').run(id);
     db.prepare('DELETE FROM hidden WHERE account = ?').run(id);
   });

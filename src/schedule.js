@@ -1,6 +1,8 @@
 // 매일 정해진 시각의 실행은 Windows 작업 스케줄러가 맡는다. 대시보드를 닫아 두어도 글이 올라간다.
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { channelsOf } from './channels.js';
+import { SENT, UNSURE } from './db.js';
 import { powershell, quote } from './powershell.js';
 import { addDays, fromKst, kst, stamp } from './time.js';
 
@@ -15,7 +17,7 @@ const LATE_MINUTES = 5; // 앞 글을 올리는 데 걸린 몇 분은 사이 시
 // 아래에서 rules는 계정 하나의 규칙(accounts.js의 rulesOf)이다. 알릴 소식이 없어서 쉰 시각(rested)도 끝난 것으로 본다.
 
 /** 시험 모드로 바꾼 계정에서는, 전에 실제로 올렸거나 올라갔을 수 있는 글을 이어서 올리지 않는다. 앞에 계정의 지금 모드를 넣는다. */
-const LEFT_ALONE = "(? = 'test' AND mode = 'live' AND (main_id IS NOT NULL OR send_key IS NOT NULL))";
+const LEFT_ALONE = `(? = 'test' AND mode = 'live' AND ${SENT})`;
 
 /** 오늘 이미 지난 게시 시각 가운데 가장 최근 것. 아직 안 올렸을 때만 돌려준다. */
 export function dueSlot(db, { id, mode, times, startedAt }, now = new Date()) {
@@ -63,18 +65,18 @@ export function hasRoom({ times, dailyMax }, sent, now, { spread = false } = {})
 
 /** 이 계정이 지금 모드로 올린 글의 시각들 */
 const sentTimes = (db, { id, mode }) => db.prepare(`SELECT COALESCE(posted_at, created_at) at FROM posts
-  WHERE account = ? AND mode = ? AND (main_id IS NOT NULL OR send_key IS NOT NULL) ORDER BY at DESC LIMIT 50`).all(id, mode).map(({ at }) => stamp(new Date(at)));
+  WHERE account = ? AND mode = ? AND ${SENT} ORDER BY at DESC LIMIT 50`).all(id, mode).map(({ at }) => stamp(new Date(at)));
 
 /** 보내다 끊겨서 올라갔는지 모르는 글. 정해진 시각의 글이 아니어도, 며칠이 지났어도 올라갔는지 확인한다. */
 const unsureSlot = (db, { id, mode }, now) => db.prepare(`SELECT slot FROM posts
-  WHERE account = ? AND mode = ? AND status = 'failed' AND send_key IS NOT NULL AND slot > ? ORDER BY updated_at`).get(id, mode, addDays(kst(now).date, -MAKE_UP_DAYS))?.slot;
+  WHERE account = ? AND mode = ? AND status = 'failed' AND ${UNSURE} AND slot > ? ORDER BY updated_at`).get(id, mode, addDays(kst(now).date, -MAKE_UP_DAYS))?.slot;
 
 /** 이 계정이 지금 올릴 차례인 글. 정해진 시각(time), 못 올린 글(missed), 더 올리는 글(extra) 순서로 본다. 없으면 null */
 export function nextWork(db, rules, now = new Date()) {
   if (rules.resting) return null;
   const due = dueSlot(db, rules, now);
   if (due) return { slot: due, why: 'time' };
-  if (rules.mode === 'live' && !rules.x) return null; // 연결이 풀린 채로 시간마다 두드리지 않는다.
+  if (rules.mode === 'live' && !channelsOf(rules).length) return null; // 연결이 풀린 채로 시간마다 두드리지 않는다.
   const sent = sentTimes(db, rules);
   if (hasRoom(rules, sent, now)) {
     const unsure = unsureSlot(db, rules, now);
